@@ -14,11 +14,7 @@ struct AlertsGridRow: Equatable, Identifiable {
 /// instead), and `modelWeekly` (Fable) is Claude-only.
 enum AlertsGridModel {
     static func windows(for provider: Provider) -> [UsageWindowKind] {
-        switch provider {
-        case .claude: [.fiveHour, .weekly, .modelWeekly]
-        case .chatGPT: [.fiveHour, .weekly]
-        case .cursor, .typeSafe: []
-        }
+        provider.alertWindows
     }
 
     static func rows(for providers: [Provider]) -> [AlertsGridRow] {
@@ -55,6 +51,9 @@ struct AlertsDetailView: View {
     /// determines which sections render (the grid is ragged; see
     /// `AlertsGridModel`).
     let providers: [Provider]
+    /// The accounts shown in Settings: a provider section names those that
+    /// have their own thresholds, which its rows do not judge.
+    var accounts: [AccountRecord] = []
     /// What macOS says about Ration's notifications. Unless allowed, every
     /// Notify checkbox is dimmed — the stored channel settings are left
     /// untouched, so allowing notifications restores them as they were.
@@ -85,6 +84,18 @@ struct AlertsDetailView: View {
             let providerRows = rows.filter { $0.provider == provider }
             return providerRows.isEmpty ? nil : (provider, providerRows)
         }
+    }
+
+    /// The labels of `provider`'s accounts that have their own thresholds,
+    /// in the order Settings lists the accounts.
+    static func ownThresholdLabels(
+        _ accounts: [AccountRecord],
+        provider: Provider,
+        settings: AppSettingsData
+    ) -> [String] {
+        accounts
+            .filter { $0.provider == provider && settings.hasOwnThresholds(accountID: $0.id, provider: provider) }
+            .map(\.label)
     }
 
     private var notificationProblem: NotificationAccess.Problem? {
@@ -140,6 +151,15 @@ struct AlertsDetailView: View {
                             onError: onError
                         )
                         .id(row.id)
+                    }
+
+                    if let note = AccountAlertsCopy.ownThresholdsNote(
+                        labels: Self.ownThresholdLabels(accounts, provider: provider, settings: settings.data)
+                    ) {
+                        Text(note)
+                            .font(Theme.mono(12))
+                            .foregroundStyle(Theme.creamDim)
+                            .accessibilityIdentifier("alertsOwnThresholdsNote.\(provider.rawValue)")
                     }
 
                     if provider != .cursor, settings.data.shows(.resets, for: provider) {
@@ -320,7 +340,6 @@ private struct ThresholdFieldsRow: View {
     let onError: (Error) -> Void
 
     @StateObject private var editor: ThresholdDraftEditor<ThresholdPair, Int>
-    @FocusState private var focus: ThresholdField?
 
     init(
         row: AlertsGridRow,
@@ -352,17 +371,55 @@ private struct ThresholdFieldsRow: View {
     }
 
     var body: some View {
-        LabeledContent(SettingsCopy.windowLabel(row.window)) {
+        ThresholdPercentRow(
+            label: SettingsCopy.windowLabel(row.window),
+            pair: pair,
+            identifier: row.id,
+            editor: editor
+        ) {
+            // Where a crossing is delivered. Both are offered: the panel
+            // and the notification are independent surfaces, and turning
+            // one off must not imply the other.
+            ChannelToggles(
+                channels: channels,
+                notifyBlockedNote: notifyBlockedNote,
+                key: row.id,
+                onSetDropEnabled: onSetDropEnabled,
+                onSetNotificationEnabled: onSetNotificationEnabled,
+                onError: onError
+            )
+        }
+    }
+}
+
+/// One window's Warn / Crit fields, with whatever follows them on the row.
+/// Shared by the Alerts pane (a provider's pair, then its channel boxes) and
+/// an account's own thresholds (the pair alone). The caller owns the editor.
+struct ThresholdPercentRow<Trailing: View>: View {
+    let label: String
+    let pair: ThresholdPair
+    /// What the fields' accessibility identifiers end in.
+    let identifier: String
+    @ObservedObject var editor: ThresholdDraftEditor<ThresholdPair, Int>
+    @ViewBuilder let trailing: () -> Trailing
+
+    @FocusState private var focus: ThresholdField?
+
+    var body: some View {
+        LabeledContent(label) {
             // First-text-baseline: the numbers sat above the "Warn"/"%" label
             // baseline when the row centred a borderless field.
             HStack(alignment: .firstTextBaseline, spacing: 4) {
+                // Fixed: beside a short label the form squeezed the content
+                // and drew "Wa…".
                 Text("Warn")
                     .font(Theme.mono(12))
                     .foregroundStyle(Theme.creamDim)
+                    .fixedSize()
                 percentField(
                     $editor.warningText,
                     field: .warning,
-                    identifier: "alertWarningField.\(row.id)"
+                    identifier: "alertWarningField.\(identifier)"
                 )
                 Text(verbatim: "%")
                     .font(Theme.mono(12))
@@ -371,27 +428,18 @@ private struct ThresholdFieldsRow: View {
                 Text("Crit")
                     .font(Theme.mono(12))
                     .foregroundStyle(Theme.creamDim)
+                    .fixedSize()
                     .padding(.leading, 8)
                 percentField(
                     $editor.criticalText,
                     field: .critical,
-                    identifier: "alertCriticalField.\(row.id)"
+                    identifier: "alertCriticalField.\(identifier)"
                 )
                 Text(verbatim: "%")
                     .font(Theme.mono(12))
                     .foregroundStyle(Theme.creamDim)
 
-                // Where a crossing is delivered. Both are offered: the panel
-                // and the notification are independent surfaces, and turning
-                // one off must not imply the other.
-                ChannelToggles(
-                    channels: channels,
-                    notifyBlockedNote: notifyBlockedNote,
-                    key: row.id,
-                    onSetDropEnabled: onSetDropEnabled,
-                    onSetNotificationEnabled: onSetNotificationEnabled,
-                    onError: onError
-                )
+                trailing()
             }
         }
         // A reopened pane may get an editor that outlived the last one.
@@ -432,7 +480,7 @@ private struct ThresholdFieldsRow: View {
 /// saying why. The hint is empty — nothing is announced — while the field is
 /// not flagged. The modifiers stay in place either way, so the field keeps
 /// its identity (and focus) as the flag comes and goes.
-private struct FlaggedFieldMarker: ViewModifier {
+struct FlaggedFieldMarker: ViewModifier {
     let flag: ThresholdFieldFlag?
 
     func body(content: Content) -> some View {

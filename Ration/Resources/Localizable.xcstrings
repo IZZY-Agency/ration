@@ -185,6 +185,29 @@
         }
       }
     },
+    "Accounts with their own thresholds: %@" : {
+      "comment" : "Settings › Alerts, at the end of a provider's rows: the accounts those rows do not judge. %@ = a list of account labels.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accounts with their own thresholds: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comptes avec leurs propres seuils : %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облікові записи з власними порогами: %@"
+          }
+        }
+      }
+    },
     "Add %@ account" : {
       "comment" : "VoiceOver label of an Add Account row. %@ = provider (Claude, ChatGPT, Cursor).",
       "localizations" : {
@@ -2255,6 +2278,29 @@
         }
       }
     },
+    "Own thresholds for this account" : {
+      "comment" : "Settings › account › Alerts toggle: this account gets its own warning and critical thresholds instead of its provider's.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Own thresholds for this account"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuils propres à ce compte"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Власні пороги для цього облікового запису"
+          }
+        }
+      }
+    },
     "PAUSED" : {
       "comment" : "Settings sidebar tag on a paused account (small caps-style label).",
       "localizations" : {
@@ -3563,6 +3609,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ці облікові записи відстежують витрати або залишок, а не 5-годинні чи тижневі вікна — їхні дані показано на картці кожного облікового запису."
+          }
+        }
+      }
+    },
+    "These replace %@’s thresholds in Alerts for this account. Notify and Drop stay per provider." : {
+      "comment" : "Settings › account › Alerts note while the account has its own thresholds. %@ = provider (Claude, ChatGPT). Quotes the “Alerts” sidebar item and the “Notify” and “Drop” checkboxes.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These replace %@’s thresholds in Alerts for this account. Notify and Drop stay per provider."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ils remplacent, pour ce compte, les seuils de %@ définis dans Alertes. « Notifier » et « Panneau » restent réglés par fournisseur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вони замінюють для цього облікового запису пороги %@ з розділу «Сповіщення». «Сповіщати» і «Панель» налаштовуються для постачальника."
+          }
+        }
+      }
+    },
+    "This account follows %@’s thresholds in Alerts." : {
+      "comment" : "Settings › account › Alerts note while the account has no thresholds of its own. %@ = provider (Claude, ChatGPT). Quotes the “Alerts” sidebar item.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account follows %@’s thresholds in Alerts."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce compte suit les seuils de %@ définis dans Alertes."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей обліковий запис використовує пороги %@ з розділу «Сповіщення»."
           }
         }
       }

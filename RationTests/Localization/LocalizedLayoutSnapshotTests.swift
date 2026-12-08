@@ -363,6 +363,9 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
         // The Ring Bar rows (Style, Position, Hide at edge, both notes) only
         // draw while it is on.
         try await model.settings.setRingBarEnabled(true)
+        // The account's own thresholds: its rows and note on the account
+        // pane, and the Alerts pane's line naming it.
+        try await model.settings.setOwnThresholds(true, accountID: claude.id, provider: .claude)
 
         func split(_ selection: SettingsSelection, _ detail: some View) -> some View {
             NavigationSplitView {
@@ -384,6 +387,10 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
         func account(_ presentation: AccountPresentation) -> some View {
             AccountDetailView(
                 presentation: presentation, activeUsage: activeUsage[presentation.id], now: now,
+                alerts: AccountAlertsInput(
+                    settings: model.settings, onSetOwnThresholds: { _ in },
+                    onSetThresholds: { _, _, _, _, _, _ in .default }, onError: { _ in }
+                ),
                 onRename: { _ in }, onRenameError: { _ in }, onReauthenticate: {}, onRemove: {},
                 onSetAutoStart: { _ in }, onSetBillingRenewalDay: { _ in }, onSetPlan: { _ in },
                 onSetPaused: { _ in }, onDebugSend: {}
@@ -406,7 +413,8 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
         )
         let features = FeaturesDetailView(settings: model.settings)
         let alerts = AlertsDetailView(
-            settings: model.settings, providers: [.claude, .chatGPT, .cursor], notificationPermission: .denied,
+            settings: model.settings, providers: [.claude, .chatGPT, .cursor], accounts: accounts.map(\.account),
+            notificationPermission: .denied,
             onSetThresholds: { _, _, _, _ in .default }, onSetCursorSpend: { _, _ in .off },
             onSetDropEnabled: { _, _ in }, onSetNotificationEnabled: { _, _ in },
             onSetResetLeadDays: { _, _ in }, onError: { _ in }
@@ -426,9 +434,9 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
             try write(await renderHosted(split(.features, features), width: width, height: 1600, scheme), dir, "settings-features-\(suffix).png")
             try write(await renderHosted(split(.alerts, alerts), width: width, height: 1500, scheme), dir, "settings-alerts-\(suffix).png")
             try write(await renderHosted(split(.warmUp, warmUp), width: width, height: 1100, scheme), dir, "settings-warmup-\(suffix).png")
-            try write(await renderHosted(split(.account(claude.id), account(claude)), width: width, height: 1000, scheme), dir, "settings-account-inuse-\(suffix).png")
-            try write(await renderHosted(split(.account(client.id), account(client)), width: width, height: 1000, scheme), dir, "settings-account-lastused-\(suffix).png")
-            try write(await renderHosted(split(.account(paused.id), account(paused)), width: width, height: 1000, scheme), dir, "settings-account-paused-\(suffix).png")
+            try write(await renderHosted(split(.account(claude.id), account(claude)), width: width, height: 1300, scheme), dir, "settings-account-inuse-\(suffix).png")
+            try write(await renderHosted(split(.account(client.id), account(client)), width: width, height: 1300, scheme), dir, "settings-account-lastused-\(suffix).png")
+            try write(await renderHosted(split(.account(paused.id), account(paused)), width: width, height: 1300, scheme), dir, "settings-account-paused-\(suffix).png")
             try write(await renderHosted(split(.account(cursor.id), account(cursor)), width: width, height: 1000, scheme), dir, "settings-account-cursor-\(suffix).png")
             // The real window at its minimum size, opening pane.
             let window = SettingsView(

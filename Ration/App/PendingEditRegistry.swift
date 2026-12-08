@@ -101,10 +101,14 @@ final class PendingEditRegistry {
     ///
     /// Unstructured tasks, not a task group: a group waits for all of its
     /// children before it returns, so a stuck save would defeat the timeout.
+    ///
+    /// `afterwards` runs once every edit has been flushed, inside the SAME
+    /// bound: work an edit's save sets off (the alert a saved threshold
+    /// causes) shares the one deadline instead of getting a second one.
     @discardableResult
-    func flushAll() async -> Bool {
+    func flushAll(then afterwards: (@MainActor () async -> Void)? = nil) async -> Bool {
         let editors = pendingEditors()
-        guard !editors.isEmpty else { return true }
+        guard !editors.isEmpty || afterwards != nil else { return true }
         let outcome = FlushOutcome()
         let timeout = timeout
         let sleep = sleep
@@ -121,6 +125,7 @@ final class PendingEditRegistry {
                 for flush in flushes {
                     await flush.value
                 }
+                await afterwards?()
                 timer.cancel()
                 outcome.finish(true)
             }
@@ -144,6 +149,30 @@ final class PendingEditRegistry {
 
 /// Resumes `flushAll()` exactly once: whichever of "all saved" and the
 /// timeout comes first wins.
+/// Settings writes started by a switch, tracked from the click so a quit
+/// waits for them like a text field's save (`PendingEditRegistry.flushAll`).
+/// A switch has no draft to hold, only a write that may still be queued.
+@MainActor
+final class PendingWrites: PendingEditFlushing {
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    var hasPendingEdit: Bool { !tasks.isEmpty }
+
+    func track(_ write: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        tasks[id] = Task { [weak self] in
+            await write()
+            self?.tasks[id] = nil
+        }
+    }
+
+    func flushPendingEdit() async {
+        for task in Array(tasks.values) {
+            await task.value
+        }
+    }
+}
+
 @MainActor
 private final class FlushOutcome {
     var continuation: CheckedContinuation<Bool, Never>?

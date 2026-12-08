@@ -24,6 +24,14 @@ struct AccountDetailPauseState {
 
 /// Detail pane for a single account: header + read-only usage strip, then the
 /// Identity / Automation / Billing / Session sections.
+/// What the account pane's Alerts section needs from the model.
+struct AccountAlertsInput {
+    let settings: AppSettings
+    let onSetOwnThresholds: (Bool) -> Void
+    let onSetThresholds: SettingsEditors.AccountThresholdsSave
+    let onError: (Error) -> Void
+}
+
 struct AccountDetailView: View {
     let presentation: AccountPresentation
     var activeUsage: ActiveUsage? = nil
@@ -42,6 +50,10 @@ struct AccountDetailView: View {
     /// Claude's expiry-warning lead time (the Resets one): grant rows inside
     /// it are drawn in the warning colour.
     var usageCreditsLeadDays: Int = 1
+    /// The account's own alert thresholds: its Alerts section, on providers
+    /// with a percent window. nil — previews, snapshots — hides it.
+    var alerts: AccountAlertsInput? = nil
+    private let pendingEdits: PendingEditRegistry?
     let onReauthenticate: () -> Void
     /// The attention banner's "Refresh now": `refreshAll(reason: .manual)`.
     let onRefreshNow: () -> Void
@@ -69,6 +81,7 @@ struct AccountDetailView: View {
         attentionContext: [AccountPresentation] = [],
         tokenBurn: TokenBurnModel? = nil,
         usageCreditsLeadDays: Int = 1,
+        alerts: AccountAlertsInput? = nil,
         onRename: @escaping @MainActor (String) async throws -> Void,
         onRenameError: @escaping @MainActor (Error?) -> Void,
         pendingEdits: PendingEditRegistry? = nil,
@@ -89,6 +102,8 @@ struct AccountDetailView: View {
         self.attentionContext = attentionContext
         self.tokenBurn = tokenBurn
         self.usageCreditsLeadDays = usageCreditsLeadDays
+        self.alerts = alerts
+        self.pendingEdits = pendingEdits
         self.onReauthenticate = onReauthenticate
         self.onRefreshNow = onRefreshNow
         self.onRemove = onRemove
@@ -188,6 +203,17 @@ struct AccountDetailView: View {
                         .disabled(pauseState.disablesAutomationAndBilling)
                     #endif
                 }
+            }
+
+            if let alerts, !account.provider.alertWindows.isEmpty {
+                AccountAlertsSection(
+                    settings: alerts.settings,
+                    account: account,
+                    pendingEdits: pendingEdits,
+                    onSetOwnThresholds: alerts.onSetOwnThresholds,
+                    onSetThresholds: alerts.onSetThresholds,
+                    onError: alerts.onError
+                )
             }
 
             if providerShow.shows(.resets, for: account.provider),

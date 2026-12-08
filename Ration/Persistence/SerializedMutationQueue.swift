@@ -3,6 +3,11 @@ import Foundation
 @MainActor
 final class SerializedMutationQueue {
     private var tail = Task<Void, Never> {}
+    /// Operations queued or running.
+    private(set) var pendingCount: Int = 0
+
+    /// Whether an operation is queued or running.
+    var hasPendingWork: Bool { pendingCount > 0 }
 
     /// Chains `operation` onto the queue's tail and awaits its result.
     func run(
@@ -25,8 +30,10 @@ final class SerializedMutationQueue {
         _ operation: @escaping @MainActor () async throws -> Void
     ) -> Task<Void, Error> {
         let previous = tail
+        pendingCount += 1
         let task = Task<Void, Error> { @MainActor in
             await previous.value
+            defer { self.pendingCount -= 1 }
             try await operation()
         }
         tail = Task { @MainActor in

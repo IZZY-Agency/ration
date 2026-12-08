@@ -48,7 +48,7 @@ enum SwitchAdvisor {
     static func advice(
         presentations: [AccountPresentation],
         phases: [UUID: InUsePhase],
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair,
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair,
         fableCounts: (UUID) -> Bool,
         now: Date
     ) -> [SwitchAdvice] {
@@ -78,7 +78,7 @@ enum SwitchAdvisor {
         provider: Provider,
         pool: [AccountPresentation],
         phases: [UUID: InUsePhase],
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair,
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair,
         fableCounts: (UUID) -> Bool,
         now: Date
     ) -> SwitchAdvice? {
@@ -151,7 +151,7 @@ enum SwitchAdvisor {
         provider: Provider,
         pool: [AccountPresentation],
         phases: [UUID: InUsePhase],
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair,
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair,
         fableCounts: (UUID) -> Bool,
         now: Date
     ) -> FromCandidate? {
@@ -163,7 +163,7 @@ enum SwitchAdvisor {
             let kinds: [UsageWindowKind] = UsageHeadroom.consideredKinds(includeFable: includesFable)
             let standing: Standing = UsageHeadroom.assess(snapshot, kinds: kinds, now: now)
             guard let binding = standing.binding else { continue }
-            guard hasCrossedWarn(standing, provider: provider, thresholds: thresholds) else { continue }
+            guard hasCrossedWarn(standing, account: presentation.account, thresholds: thresholds) else { continue }
             if let current = best, current.binding.headroom <= binding.headroom { continue }
             best = FromCandidate(
                 presentation: presentation,
@@ -177,11 +177,11 @@ enum SwitchAdvisor {
 
     private static func hasCrossedWarn(
         _ standing: Standing,
-        provider: Provider,
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair
+        account: AccountRecord,
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair
     ) -> Bool {
         for entry in standing.known {
-            let pair: ThresholdPair = thresholds(provider, entry.kind)
+            let pair: ThresholdPair = thresholds(account, entry.kind)
             if AlertTier.forUsed(entry.window.usedFraction, thresholds: pair) != nil {
                 return true
             }

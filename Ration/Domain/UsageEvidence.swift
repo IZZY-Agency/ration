@@ -51,8 +51,25 @@ enum UsageEvidence {
         // whole age bound instead of retracting normally — so the window is
         // bounded at both ends.
         let age = now.timeIntervalSince(snapshot.fetchedAt)
-        guard age >= -allowedClockSkew, age <= maxAge else { return false }
-        guard let windowResetsAt, windowResetsAt <= now else { return true }
-        return snapshot.fetchedAt > windowResetsAt
+        guard age >= -allowedClockSkew else { return false }
+        return !hasLapsed(snapshot: snapshot, windowResetsAt: windowResetsAt, now: now)
+    }
+
+    /// The two ways above an observation stops describing the present — too
+    /// old, or overtaken by its own reset — WITHOUT the future-dated bound.
+    ///
+    /// For alert evaluation. A reading dated ahead of the clock is one
+    /// fetched before the clock stepped back: it is the newest reading there
+    /// is, and refusing it would silence every alert for the length of the
+    /// step. The drop, which keeps ASSERTING a limit while it believes a
+    /// reading, needs that bound; a fire-once alert does not.
+    static func hasLapsed(
+        snapshot: UsageSnapshot,
+        windowResetsAt: Date?,
+        now: Date
+    ) -> Bool {
+        guard now.timeIntervalSince(snapshot.fetchedAt) <= maxAge else { return true }
+        guard let windowResetsAt, windowResetsAt <= now else { return false }
+        return snapshot.fetchedAt <= windowResetsAt
     }
 }

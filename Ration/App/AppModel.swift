@@ -882,6 +882,9 @@ final class AppModel: ObservableObject {
     /// ever enqueued when `decideAlerts` actually returns events, which is
     /// already rare/edge-triggered, so no analogous change was needed there.
     private let alertSideEffectQueue = SerializedMutationQueue()
+    /// Per account, when the reading the alerts sink last saw was fetched
+    /// (see `noteReadings`).
+    private var seenReadingAt: [UUID: Date] = [:]
 
     var accounts: [AccountRecord] { accountStore.accounts }
     /// Usage history store, exposed read-only for the UI (charts/rollups).
@@ -918,9 +921,15 @@ final class AppModel: ObservableObject {
     /// Settings edits not on disk yet (label, quiet hours). A quit saves them
     /// first — see `prepareForTermination()`.
     let pendingEdits: PendingEditRegistry
+    /// The "Own thresholds" switches whose write has not landed yet.
+    private let ownThresholdsWrites = PendingWrites()
 
     var requiresTerminationPreparation: Bool {
         hasVolatileProfileCleanup || !signInSessions.isEmpty || pendingEdits.hasPendingEdits
+            // An alert's watermark save or notification still on its way: a
+            // threshold edit saves in milliseconds, and a quit right behind
+            // it would otherwise leave before the alert it caused.
+            || alertSideEffectQueue.hasPendingWork
     }
 
     /// Accounts eligible for a usage refresh. Paused accounts are excluded
@@ -1186,6 +1195,10 @@ final class AppModel: ObservableObject {
             self.claudeCode?.usageDidChange(self.claudeCodeCandidates(snapshots: snapshots, states: states), now: self.now())
             self.codex?.usageDidChange(self.codexCandidates(snapshots: snapshots, states: states), now: self.now())
             self.tokenBurn?.accountsDidChange(self.tokenBurnAccounts(snapshots: snapshots))
+            // Before the gate, and for every account: a reading that arrives
+            // while alerts are off or its account is paused is seen all the
+            // same, so it is not taken for a new one later.
+            let newReadings: Set<UUID> = self.noteReadings(in: snapshots)
             guard self.appSettings.usageAlertsEnabled else { return }
             // `refreshableAccounts` (not `accounts`) excludes accounts currently
             // being removed: `removeAccount` sets `removingAccountIDs` BEFORE
@@ -1197,12 +1210,24 @@ final class AppModel: ObservableObject {
             for account in self.refreshableAccounts {
                 let snapshot = snapshots[account.id]
                 let state = states[account.id] ?? (snapshot == nil ? .unavailable : .current)
+                // A reading that has just arrived is judged as it is: it
+                // was true when it was fetched, and the moment between the
+                // fetch and here (its save to disk) must not cost a crossing
+                // made just before a reset. But the sink also fires with NO
+                // new reading — a failed refresh, another account's poll,
+                // the readings loaded at launch — and a reading shown again
+                // that way is judged only while it has not lapsed
+                // (`currentEvidenceOnly`), so a threshold lowered since
+                // cannot alert on a window that has already reset. Reauth and
+                // rate-limit are judged from `state` either way.
+                let isNewReading: Bool = newReadings.contains(account.id)
                 let decision = self.decideAlerts(
                     accountID: account.id,
                     provider: account.provider,
                     snapshot: snapshot,
                     state: state,
-                    prime: false
+                    prime: false,
+                    currentEvidenceOnly: !isNewReading
                 )
                 self.applyAlertDecision(
                     accountID: account.id,
@@ -2211,6 +2236,54 @@ final class AppModel: ObservableObject {
         return pair
     }
 
+    /// The account's "Own thresholds" switch (Settings › the account ›
+    /// Alerts). Re-evaluates like every threshold edit: switching off can
+    /// put the account past its provider's pair.
+    /// The switch as the pane flips it: claimed at the click, so a quit
+    /// right after waits for the write (`prepareForTermination`).
+    func requestSetOwnThresholds(
+        _ enabled: Bool,
+        accountID: UUID,
+        onError: @escaping @MainActor (Error) -> Void = { _ in }
+    ) {
+        pendingEdits.register(ownThresholdsWrites, key: "accountAlertThresholds.switch")
+        ownThresholdsWrites.track { [weak self] in
+            do {
+                try await self?.setOwnThresholds(enabled, accountID: accountID)
+            } catch {
+                onError(error)
+            }
+        }
+    }
+
+    func setOwnThresholds(_ enabled: Bool, accountID: UUID) async throws {
+        guard let account = accounts.first(where: { $0.id == accountID }) else { return }
+        try await appSettings.setOwnThresholds(enabled, accountID: accountID, provider: account.provider)
+        evaluateAlertsAfterThresholdChange()
+    }
+
+    /// One account row's draft; see `setThresholds(warning:critical:…)`.
+    @discardableResult
+    func setAccountThresholds(
+        warning: FieldEdit<Int>,
+        critical: FieldEdit<Int>,
+        accountID: UUID,
+        provider: Provider,
+        window: UsageWindowKind,
+        cycle: Int? = nil
+    ) async throws -> ThresholdPair {
+        let pair = try await appSettings.setAccountThresholds(
+            warning: warning,
+            critical: critical,
+            accountID: accountID,
+            provider: provider,
+            window: window,
+            cycle: cycle
+        )
+        evaluateAlertsAfterThresholdChange()
+        return pair
+    }
+
     @discardableResult
     func setWarningPercent(_ value: Int, provider: Provider, window: UsageWindowKind) async throws -> ThresholdPair {
         try await setThresholds(warning: .set(value), critical: .keep, provider: provider, window: window)
@@ -2656,6 +2729,21 @@ final class AppModel: ObservableObject {
         for hook in externalPrimeHooks { hook() }
     }
 
+    /// The accounts whose reading in `snapshots` the sink has not seen
+    /// before, i.e. has just arrived; every reading is recorded as seen.
+    ///
+    /// The readings loaded from disk at launch are seen by the emission
+    /// their load causes, which nothing judges: `decideAlerts` judges
+    /// nothing until the startup load has finished.
+    private func noteReadings(in snapshots: [UUID: UsageSnapshot]) -> Set<UUID> {
+        var arrived: Set<UUID> = []
+        for (accountID, snapshot) in snapshots where seenReadingAt[accountID] != snapshot.fetchedAt {
+            seenReadingAt[accountID] = snapshot.fetchedAt
+            arrived.insert(accountID)
+        }
+        return arrived
+    }
+
     /// Re-evaluates every refreshable account against the settings as they
     /// are RIGHT NOW, posting anything that newly qualifies.
     ///
@@ -2680,15 +2768,27 @@ final class AppModel: ObservableObject {
     /// `willSet`-timing hazard and the live stores are accurate. Uses
     /// `refreshableAccounts` (as the sink does, unlike priming) because this
     /// one DOES post, and a paused account must not alert.
+    ///
+    /// Gated on the master switch like the sink, not on `alertsActive`:
+    /// while notifications are not allowed the sink still advances the
+    /// watermarks without posting, and an edit must leave the same state a
+    /// poll would have (the post itself re-checks `alertsActive`).
+    ///
+    /// Only readings that still describe the present are judged
+    /// (`currentEvidenceOnly`, `UsageEvidence.hasLapsed`), as in the sink: an
+    /// edit can come long after the last poll, when a window has already
+    /// reset or the reading has aged out — the drop retracts such a reading,
+    /// and an alert must not come from it either.
     private func evaluateAlertsAfterThresholdChange() {
-        guard alertsActive else { return }
+        guard appSettings.usageAlertsEnabled else { return }
         for account in refreshableAccounts {
             let decision = decideAlerts(
                 accountID: account.id,
                 provider: account.provider,
                 snapshot: snapshotStore.snapshot(for: account.id),
                 state: refreshCoordinator.state(for: account.id),
-                prime: false
+                prime: false,
+                currentEvidenceOnly: true
             )
             applyAlertDecision(
                 accountID: account.id,
@@ -2733,11 +2833,18 @@ final class AppModel: ObservableObject {
         provider: Provider,
         snapshot: UsageSnapshot?,
         state: AccountViewState,
-        prime: Bool
+        prime: Bool,
+        currentEvidenceOnly: Bool = false
     ) -> (events: [AlertEvent], changed: Bool) {
         guard !alertTombstones.contains(accountID), appSettings.usageAlertsEnabled else {
             return ([], false)
         }
+        // Nothing is judged before the startup load has finished (see
+        // `alertsHydrated`): `alertStates` is not seeded from disk yet, so a
+        // decision would start from an empty memory, and its save could
+        // replace the stored memory of every account. A switch flipped on
+        // during launch makes the master switch read true that early.
+        guard alertsHydrated else { return ([], false) }
         let previous = alertStates[accountID] ?? AccountAlertState()
         // Synchronous property reads only — no suspension point may appear
         // between this read and the commit below (see this function's doc:
@@ -2770,11 +2877,17 @@ final class AppModel: ObservableObject {
             previous: previous,
             snapshot: snapshot,
             state: state,
-            thresholds: { window in settings.thresholds(provider: provider, window: window) },
+            thresholds: { window in
+                settings.thresholds(accountID: accountID, provider: provider, window: window)
+            },
             spendThresholds: settings.cursorSpend,
             resetCredits: resetInput,
             usageCredits: usageCreditsInput,
-            lowBalance: lowBalanceInput
+            lowBalance: lowBalanceInput,
+            isCurrent: { [evidenceNow = now()] resetsAt in
+                guard currentEvidenceOnly, let snapshot else { return true }
+                return !UsageEvidence.hasLapsed(snapshot: snapshot, windowResetsAt: resetsAt, now: evidenceNow)
+            }
         )
         // Authoritative commit — synchronous, no suspension before or after
         // this line within this function.
@@ -3657,7 +3770,7 @@ final class AppModel: ObservableObject {
         return SwitchAdvisor.advice(
             presentations: presentations,
             phases: phases,
-            thresholds: { provider, kind in settings.thresholds(provider: provider, window: kind) },
+            thresholds: { account, kind in settings.thresholds(for: account, window: kind) },
             fableCounts: fableCounter(snapshots: snapshots),
             now: date
         )
@@ -3779,8 +3892,8 @@ final class AppModel: ObservableObject {
             phases: Self.inUsePhases(activity, now: date),
             advice: switchAdvice,
             fableCounts: fableCounter(snapshots: snapshotStore.snapshots),
-            thresholds: { [settings = appSettings.data] provider, kind in
-                settings.thresholds(provider: provider, window: kind)
+            thresholds: { [settings = appSettings.data] account, kind in
+                settings.thresholds(for: account, window: kind)
             },
             pinnedHeroID: pinnedHeroID,
             now: date
@@ -4369,7 +4482,16 @@ final class AppModel: ObservableObject {
         // milliseconds, so a save still running after 2 s is stuck, and a
         // log out or restart must never hang on it. The edit can be lost
         // only when its save has been stuck for more than 2 s.
-        await pendingEdits.flushAll()
+        //
+        // Then, inside the same bound, any alert work still queued. A
+        // threshold edit saved just now is a crossing: its watermark save and
+        // its notification are queued behind it, and a quit that outran them
+        // lost the alert for good (the next launch primes the watermark and
+        // posts nothing).
+        await pendingEdits.flushAll(then: { [weak self] in
+            guard let self, self.alertSideEffectQueue.hasPendingWork else { return }
+            await self.flushAlertEvaluations()
+        })
         let sessionIDs = signInSessions.values.compactMap { session in
             // "Cleanup owns this session" must mean the SAME thing here as
             // everywhere else, so `isStuckCleanup` has the final say. Raw queue
@@ -4615,6 +4737,7 @@ final class AppModel: ObservableObject {
         // `flushAlertEvaluations()` can await it too.
         alertTombstones.insert(id)
         alertStates.removeValue(forKey: id)
+        seenReadingAt.removeValue(forKey: id)
         // Same reasoning, smaller scope: warm-up's recorded failure describes an
         // account that no longer exists.
         autoStartFailures.removeValue(forKey: id)
@@ -4644,6 +4767,9 @@ final class AppModel: ObservableObject {
         // drops itself, so nothing can bring the entry back. A failed delete
         // is kept pending and retried (see `removeCursorHistory`).
         await removeCursorHistory(accountID: id)
+        // Its own alert thresholds. Best-effort and last: an account id is
+        // never reused, so pairs left behind by a failed save judge nothing.
+        try? await appSettings.removeAccountThresholds(accountID: id)
     }
 
     private func requireActive(_ session: SignInSession) throws {

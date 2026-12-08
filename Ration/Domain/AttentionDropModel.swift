@@ -159,10 +159,7 @@ enum AttentionDropModel {
                     now: now
                 ) else { continue }
 
-                let thresholds = settings.thresholds(
-                    provider: account.provider,
-                    window: kind
-                )
+                let thresholds = settings.thresholds(for: account, window: kind)
                 guard let tier = AlertTier.forUsed(  // (5)
                     window.usedFraction,
                     thresholds: thresholds

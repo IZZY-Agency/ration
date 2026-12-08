@@ -79,7 +79,7 @@ final class SwitchAdvisorTests: XCTestCase {
     private func advice(
         _ presentations: [AccountPresentation],
         phases: [UUID: InUsePhase],
-        thresholds: @escaping (Provider, UsageWindowKind) -> ThresholdPair = { _, _ in .default },
+        thresholds: @escaping (AccountRecord, UsageWindowKind) -> ThresholdPair = { _, _ in .default },
         fableCounts: @escaping (UUID) -> Bool = { _ in false }
     ) -> [SwitchAdvice] {
         SwitchAdvisor.advice(
@@ -159,7 +159,7 @@ final class SwitchAdvisorTests: XCTestCase {
     func testAnyWindowAtItsOwnWarnTriggers() {
         let a = account("A", fiveHour: 0.80, weekly: 0.85)
         let b = account("B", fiveHour: 0, weekly: 0.2)
-        let thresholds: (Provider, UsageWindowKind) -> ThresholdPair = { _, kind in
+        let thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair = { _, kind in
             kind == .weekly
                 ? ThresholdPair(warningPercent: 90, criticalPercent: 95)
                 : ThresholdPair(warningPercent: 75, criticalPercent: 90)
@@ -171,7 +171,7 @@ final class SwitchAdvisorTests: XCTestCase {
     func testPerWindowThresholdsAreRespected() {
         let a = account("A", fiveHour: 0.80, weekly: 0.5)
         let b = account("B", fiveHour: 0, weekly: 0)
-        let thresholds: (Provider, UsageWindowKind) -> ThresholdPair = { _, kind in
+        let thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair = { _, kind in
             kind == .fiveHour
                 ? ThresholdPair(warningPercent: 85, criticalPercent: 95)
                 : ThresholdPair(warningPercent: 75, criticalPercent: 90)
@@ -182,8 +182,8 @@ final class SwitchAdvisorTests: XCTestCase {
     func testThresholdsAreAskedForTheAccountsProvider() {
         let a = account("A", provider: .chatGPT, weekly: 0.6)
         let b = account("B", provider: .chatGPT, weekly: 0)
-        let thresholds: (Provider, UsageWindowKind) -> ThresholdPair = { provider, _ in
-            provider == .chatGPT
+        let thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair = { account, _ in
+            account.provider == .chatGPT
                 ? ThresholdPair(warningPercent: 50, criticalPercent: 90)
                 : .default
         }
@@ -341,7 +341,7 @@ final class SwitchAdvisorTests: XCTestCase {
         let a = account("A", weekly: 0.80)               // headroom 0.20, weekly Warn 90 → not crossed
         let b = account("B", fiveHour: 0.78, weekly: 0.1) // headroom 0.22, 5h Warn 75 → crossed
         let c = account("C", fiveHour: 0, weekly: 0.1)    // headroom 0.90
-        let thresholds: (Provider, UsageWindowKind) -> ThresholdPair = { _, kind in
+        let thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair = { _, kind in
             kind == .weekly
                 ? ThresholdPair(warningPercent: 90, criticalPercent: 95)
                 : ThresholdPair(warningPercent: 75, criticalPercent: 90)

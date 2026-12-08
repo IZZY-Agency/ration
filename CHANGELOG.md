@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.14.0
+
+- An account can have its own alert thresholds. In Settings, open the
+  account and turn on Alerts › Own thresholds for this account: it gets a
+  warning and a critical percentage for each of its limits, in place of its
+  provider's. They start from the provider's numbers, so nothing changes
+  until you type. Notifications, the drop, Focus and switch advice all use
+  them, and the Alerts pane names the accounts that have their own. Notify
+  and Drop stay per provider.
+- Lowering a threshold no longer alerts on a limit that has already reset
+  since Ration last read it.
+- Quitting right after you change a threshold keeps the change and still
+  sends the alert it caused.
+
 ## 1.13.4
 
 - Switching Claude Code accounts is more careful with `~/.claude.json`. Ration

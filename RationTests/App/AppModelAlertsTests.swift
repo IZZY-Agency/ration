@@ -2175,7 +2175,7 @@ final class AppModelAlertsTests: XCTestCase {
         // 68% used: under the 75% default, so the snapshot alone fires nothing.
         try await fixture.snapshots.save(UsageSnapshot(
             accountID: account.id,
-            fetchedAt: Date(timeIntervalSince1970: 2_000),
+            fetchedAt: Date(timeIntervalSince1970: 940),
             fiveHour: UsageWindow(kind: .fiveHour, remainingFraction: 0.32, resetsAt: nil),
             weekly: nil
         ))
@@ -2211,7 +2211,7 @@ final class AppModelAlertsTests: XCTestCase {
 
         try await fixture.snapshots.save(UsageSnapshot(
             accountID: account.id,
-            fetchedAt: Date(timeIntervalSince1970: 2_000),
+            fetchedAt: Date(timeIntervalSince1970: 940),
             fiveHour: UsageWindow(kind: .fiveHour, remainingFraction: 0.32, resetsAt: nil),
             weekly: nil
         ))
@@ -2224,7 +2224,7 @@ final class AppModelAlertsTests: XCTestCase {
         // raise the effective tier, must both stay silent.
         try await fixture.snapshots.save(UsageSnapshot(
             accountID: account.id,
-            fetchedAt: Date(timeIntervalSince1970: 3_000),
+            fetchedAt: Date(timeIntervalSince1970: 970),
             fiveHour: UsageWindow(kind: .fiveHour, remainingFraction: 0.32, resetsAt: nil),
             weekly: nil
         ))
@@ -2260,7 +2260,7 @@ final class AppModelAlertsTests: XCTestCase {
         // 95% used crosses the 90% default critical.
         try await fixture.snapshots.save(UsageSnapshot(
             accountID: account.id,
-            fetchedAt: Date(timeIntervalSince1970: 2_000),
+            fetchedAt: Date(timeIntervalSince1970: 940),
             fiveHour: UsageWindow(kind: .fiveHour, remainingFraction: 0.05, resetsAt: nil),
             weekly: nil
         ))
@@ -2295,7 +2295,7 @@ final class AppModelAlertsTests: XCTestCase {
 
         try await firstFixture.snapshots.save(UsageSnapshot(
             accountID: account.id,
-            fetchedAt: Date(timeIntervalSince1970: 2_000),
+            fetchedAt: Date(timeIntervalSince1970: 940),
             fiveHour: UsageWindow(kind: .fiveHour, remainingFraction: 0.32, resetsAt: nil),
             weekly: nil
         ))

@@ -55,7 +55,8 @@ shows, from your own signed-in session, on your Mac.
   reaches its edge, and resizes like the Dock.
 - **Reset countdowns**, and a soonest-reset summary at the top of the popover.
 - **Alerts at your thresholds.** A warning and a critical percentage per
-  window, dollar thresholds for Cursor. Each crossing goes to a notification,
+  window, for a provider or for one account of it, and dollar thresholds for
+  Cursor. Each crossing goes to a notification,
   to a small panel that drops from the menu bar, or both. It fires once per
   crossing and re-arms when the window resets. Privacy mode keeps account
   labels and exact usage out of notifications.

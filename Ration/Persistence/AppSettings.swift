@@ -64,6 +64,11 @@ struct AppSettingsData: Codable, Equatable, Sendable {
     /// `ThresholdPair.default` — a hand-edited or future key can never crash
     /// or stick. Mirrors the `menuBarWindows` pattern.
     var alertThresholds: [String: ThresholdPair]
+    /// One account's own thresholds, keyed `"<account UUID>.<window>"`
+    /// (Settings › the account › Alerts). An entry replaces the provider's
+    /// pair for that account and window everywhere thresholds are read; a
+    /// window without one follows the provider. Malformed entries drop alone.
+    var accountAlertThresholds: [String: ThresholdPair]
     /// Delivery channels per threshold key, plus `cursorSpendKey`. Missing →
     /// `AlertChannels.default`, which includes the drop: an upgrading user who
     /// never configured channels gains the panel rather than never seeing it.
@@ -220,6 +225,33 @@ struct AppSettingsData: Codable, Equatable, Sendable {
         alertThresholds[Self.thresholdKey(provider: provider, window: window)] ?? .default
     }
 
+    static func accountThresholdKey(accountID: UUID, window: UsageWindowKind) -> String {
+        "\(accountID.uuidString).\(window.rawValue)"
+    }
+
+    /// The pair that judges ONE account's window: its own if it has one,
+    /// otherwise its provider's. Every surface that asks whether an account
+    /// has crossed a threshold — notifications, the drop, Focus, the switch
+    /// advice — resolves through here, so they cannot disagree.
+    func thresholds(accountID: UUID, provider: Provider, window: UsageWindowKind) -> ThresholdPair {
+        accountAlertThresholds[Self.accountThresholdKey(accountID: accountID, window: window)]
+            ?? thresholds(provider: provider, window: window)
+    }
+
+    func thresholds(for account: AccountRecord, window: UsageWindowKind) -> ThresholdPair {
+        thresholds(accountID: account.id, provider: account.provider, window: window)
+    }
+
+    /// Whether the account has a pair of its own (its "Own thresholds"
+    /// switch): one for a window its provider alerts on. A key with any
+    /// other ending — a hand edit, a window from a newer build — judges
+    /// nothing, so it does not switch the account on.
+    func hasOwnThresholds(accountID: UUID, provider: Provider) -> Bool {
+        provider.alertWindows.contains { window in
+            accountAlertThresholds[Self.accountThresholdKey(accountID: accountID, window: window)] != nil
+        }
+    }
+
     func channels(forKey key: String) -> AlertChannels {
         alertChannels[key] ?? .default
     }
@@ -236,6 +268,7 @@ struct AppSettingsData: Codable, Equatable, Sendable {
         menuBarWindows: [String: String] = [:],
         menuBarDisplaysRemaining: Bool = false,
         alertThresholds: [String: ThresholdPair] = [:],
+        accountAlertThresholds: [String: ThresholdPair] = [:],
         alertChannels: [String: AlertChannels] = [:],
         cursorSpend: SpendThresholds = .off,
         resetExpiryLeadDays: [String: Int] = [:],
@@ -268,6 +301,7 @@ struct AppSettingsData: Codable, Equatable, Sendable {
         self.menuBarWindows = menuBarWindows
         self.menuBarDisplaysRemaining = menuBarDisplaysRemaining
         self.alertThresholds = alertThresholds
+        self.accountAlertThresholds = accountAlertThresholds
         self.alertChannels = alertChannels
         self.cursorSpend = cursorSpend
         self.resetExpiryLeadDays = resetExpiryLeadDays
@@ -290,6 +324,12 @@ struct AppSettingsData: Codable, Equatable, Sendable {
         self.popoverExpandedAccounts = Self.canonicalAccountIDs(popoverExpandedAccounts)
     }
 
+    /// Removes every pair the account has of its own.
+    mutating func removeAccountThresholds(accountID: UUID) {
+        let prefix = accountID.uuidString + "."
+        accountAlertThresholds = accountAlertThresholds.filter { !$0.key.hasPrefix(prefix) }
+    }
+
     static func canonical(_ cells: [Int]) -> [Int] {
         Array(Set(cells.filter { cellRange.contains($0) })).sorted()
     }
@@ -306,6 +346,7 @@ struct AppSettingsData: Codable, Equatable, Sendable {
         case menuBarWindows
         case menuBarDisplaysRemaining
         case alertThresholds
+        case accountAlertThresholds
         case alertChannels
         case cursorSpend
         case resetExpiryLeadDays
@@ -368,6 +409,14 @@ struct AppSettingsData: Codable, Equatable, Sendable {
             forKey: .menuBarDisplaysRemaining
         ) ?? false
         alertThresholds = Self.lossyDecode(container, forKey: .alertThresholds)
+        // Entry by entry with the caller's decoder: `lossyDecode` reads the
+        // whole dictionary through `AnyCodable` first, so one value it cannot
+        // represent would drop every account's pairs.
+        let ownPairs: [String: FailableDecodable<ThresholdPair>]? = (try? container.decodeIfPresent(
+            [String: FailableDecodable<ThresholdPair>].self,
+            forKey: .accountAlertThresholds
+        )) ?? nil
+        accountAlertThresholds = (ownPairs ?? [:]).compactMapValues(\.value)
         alertChannels = Self.lossyDecode(container, forKey: .alertChannels)
         cursorSpend = (try? container.decodeIfPresent(SpendThresholds.self, forKey: .cursorSpend))
             ?? .off
@@ -443,6 +492,8 @@ final class AppSettings: ObservableObject {
     @Published private(set) var menuBarWindows: [String: String] = [:]
     @Published private(set) var menuBarDisplaysRemaining: Bool = false
     @Published private(set) var alertThresholds: [String: ThresholdPair] = [:]
+    @Published private(set) var accountAlertThresholds: [String: ThresholdPair] = [:]
+    private var ownThresholdsCycles: [UUID: Int] = [:]
     @Published private(set) var alertChannels: [String: AlertChannels] = [:]
     @Published private(set) var cursorSpend: SpendThresholds = .off
     @Published private(set) var resetExpiryLeadDays: [String: Int] = [:]
@@ -523,6 +574,7 @@ final class AppSettings: ObservableObject {
             menuBarWindows: menuBarWindows,
             menuBarDisplaysRemaining: menuBarDisplaysRemaining,
             alertThresholds: alertThresholds,
+            accountAlertThresholds: accountAlertThresholds,
             alertChannels: alertChannels,
             cursorSpend: cursorSpend,
             resetExpiryLeadDays: resetExpiryLeadDays,
@@ -738,6 +790,95 @@ final class AppSettings: ObservableObject {
         })
     }
 
+    /// The account's "Own thresholds" switch. On: every window its provider
+    /// alerts on gets a pair, copied from the provider's as it stands now —
+    /// so switching on changes nothing until a number is typed. A pair the
+    /// account already has is kept. Off: the account's pairs are removed and
+    /// it follows its provider again.
+    func setOwnThresholds(_ enabled: Bool, accountID: UUID, provider: Provider) async throws {
+        // A new turn of the switch (see `ownThresholdsCycle`) starts only
+        // when it really goes from off to on, and is counted once the save
+        // has succeeded, right before the pairs are published: the rows
+        // drawn for them carry it, and a save that fails starts no turn, so
+        // the rows still on screen keep saving. Nothing is ever taken back,
+        // so a retry queued behind a failed save cannot be undercut.
+        let startsTurn = MutationResult<Bool>()
+        try await mutate({ data in
+            let wasOn: Bool = data.hasOwnThresholds(accountID: accountID, provider: provider)
+            Self.applyOwnThresholds(enabled, accountID: accountID, provider: provider, to: &data)
+            startsTurn.value = enabled && !wasOn
+        }, beforePublishing: { [weak self] in
+            guard startsTurn.value == true else { return }
+            self?.ownThresholdsCycles[accountID, default: 0] += 1
+        })
+    }
+
+    private static func applyOwnThresholds(
+        _ enabled: Bool,
+        accountID: UUID,
+        provider: Provider,
+        to data: inout AppSettingsData
+    ) {
+        guard enabled else {
+            data.removeAccountThresholds(accountID: accountID)
+            return
+        }
+        for window in provider.alertWindows {
+            let key = AppSettingsData.accountThresholdKey(accountID: accountID, window: window)
+            guard data.accountAlertThresholds[key] == nil else { continue }
+            data.accountAlertThresholds[key] = data.thresholds(provider: provider, window: window)
+        }
+    }
+
+    /// Drops a removed account's pairs. Always queued, and decided inside
+    /// the serialized mutation: the published pairs do not show a switch
+    /// whose save is still ahead in the queue, and that save would otherwise
+    /// write pairs for an account that no longer exists.
+    func removeAccountThresholds(accountID: UUID) async throws {
+        try await mutate { $0.removeAccountThresholds(accountID: accountID) }
+    }
+
+    /// Which turn of the account's switch is current: it goes up each time
+    /// the switch goes from off to on. A row keeps the turn it was drawn in, so a
+    /// draft typed before the switch went off cannot land after it came back
+    /// on, over the pairs that turn started with. In memory only.
+    func ownThresholdsCycle(accountID: UUID) -> Int {
+        ownThresholdsCycles[accountID, default: 0]
+    }
+
+    /// One account row's draft, both fields at once — see
+    /// `setThresholds(warning:critical:provider:window:)`. A `.keep` field
+    /// is read inside the serialized mutation from the pair that judges the
+    /// account today: its own, or its provider's.
+    ///
+    /// An account that follows its provider is left alone, and the pair that
+    /// judges it is returned: a row's draft still in flight when the switch
+    /// goes off (the row saves as it disappears) must not switch it back on.
+    @discardableResult
+    func setAccountThresholds(
+        warning: FieldEdit<Int>,
+        critical: FieldEdit<Int>,
+        accountID: UUID,
+        provider: Provider,
+        window: UsageWindowKind,
+        cycle: Int? = nil
+    ) async throws -> ThresholdPair {
+        let key = AppSettingsData.accountThresholdKey(accountID: accountID, window: window)
+        return try await mutate(returning: { [weak self] data in
+            let current = data.thresholds(accountID: accountID, provider: provider, window: window)
+            guard data.hasOwnThresholds(accountID: accountID, provider: provider) else { return current }
+            // A draft from an earlier turn of the switch (see
+            // `ownThresholdsCycle`) is dropped the same way.
+            if let cycle, let self, cycle != self.ownThresholdsCycle(accountID: accountID) { return current }
+            let pair = ThresholdPair(
+                warningPercent: warning.applied(to: current.warningPercent),
+                criticalPercent: critical.applied(to: current.criticalPercent)
+            )
+            data.accountAlertThresholds[key] = pair
+            return pair
+        })
+    }
+
     /// One field of `setThresholds(warning:critical:…)`.
     @discardableResult
     func setWarningPercent(_ value: Int, provider: Provider, window: UsageWindowKind) async throws -> ThresholdPair {
@@ -926,13 +1067,20 @@ final class AppSettings: ObservableObject {
     ///    `saveSettings` cannot make a later setter clobber its field; and
     /// 2. the published values are updated only AFTER a successful save — the
     ///    alerts lifecycle depends on that (see `AppModel.setUsageAlertsEnabled`).
+    ///
+    /// `beforePublishing` runs once the save has succeeded, right before the
+    /// values are published and inside the same queued operation: state that
+    /// must change together with what views are about to read, and only if
+    /// the save went through.
     private func mutate(
-        _ change: @escaping (inout AppSettingsData) -> Void
+        _ change: @escaping (inout AppSettingsData) -> Void,
+        beforePublishing: (@MainActor () -> Void)? = nil
     ) async throws {
         try await mutations.run { [self] in
             var candidate = currentData
             change(&candidate)
             try await saveSettings(candidate)
+            beforePublishing?()
             apply(candidate)
             // A successful save re-persisted valid, complete JSON — the file is
             // no longer corrupt, so consumers may trust it again.
@@ -941,6 +1089,9 @@ final class AppSettings: ObservableObject {
     }
 
     private var currentData: AppSettingsData { data }
+
+    /// Mutations queued or running, so a test can order two of them.
+    var queuedMutationCountForTesting: Int { mutations.pendingCount }
 
     /// `mutate`, returning what `change` computed from the freshest data —
     /// only once that data has been saved and published.
@@ -1007,6 +1158,9 @@ final class AppSettings: ObservableObject {
         }
         if alertThresholds != data.alertThresholds {
             alertThresholds = data.alertThresholds
+        }
+        if accountAlertThresholds != data.accountAlertThresholds {
+            accountAlertThresholds = data.accountAlertThresholds
         }
         if alertChannels != data.alertChannels {
             alertChannels = data.alertChannels

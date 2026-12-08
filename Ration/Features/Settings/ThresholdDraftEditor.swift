@@ -385,6 +385,13 @@ enum ThresholdDraftFields {
     }
 
     static let cursorSpendKey = "alertThresholds.\(AppSettingsData.cursorSpendKey)"
+
+    /// One editor per turn of the account's switch (`cycle`), so a row drawn
+    /// after the switch came back on never gets the editor, and the unsaved
+    /// text, of the turn before.
+    static func accountPercentKey(accountID: UUID, window: UsageWindowKind, cycle: Int) -> String {
+        "accountAlertThresholds.\(AppSettingsData.accountThresholdKey(accountID: accountID, window: window)).\(cycle)"
+    }
 }
 
 /// How the Settings panes build their editors, and how those editors reach
@@ -394,6 +401,8 @@ enum ThresholdDraftFields {
 enum SettingsEditors {
     typealias ThresholdsSave = (FieldEdit<Int>, FieldEdit<Int>, Provider, UsageWindowKind) async throws -> ThresholdPair
     typealias CursorSpendSave = (FieldEdit<Int?>, FieldEdit<Int?>) async throws -> SpendThresholds
+    /// The last value is the turn of the account's switch the row was drawn in.
+    typealias AccountThresholdsSave = (FieldEdit<Int>, FieldEdit<Int>, UUID, Provider, UsageWindowKind, Int) async throws -> ThresholdPair
     typealias HolidayLabelSave = (UUID, String) async throws -> Void
 
     static func thresholdRow(
@@ -412,6 +421,32 @@ enum SettingsEditors {
             in: registry,
             commit: { warning, critical in
                 try await save(warning, critical, provider, window)
+            },
+            onError: { error in
+                onError(error)
+            }
+        )
+    }
+
+    /// One window of an account's own thresholds (Settings › the account ›
+    /// Alerts).
+    static func accountThresholdRow(
+        accountID: UUID,
+        provider: Provider,
+        window: UsageWindowKind,
+        cycle: Int,
+        stored: ThresholdPair,
+        in registry: PendingEditRegistry?,
+        save: @escaping AccountThresholdsSave,
+        onError: @escaping (Error) -> Void
+    ) -> ThresholdDraftEditor<ThresholdPair, Int> {
+        ThresholdDraftEditor.editor(
+            key: ThresholdDraftFields.accountPercentKey(accountID: accountID, window: window, cycle: cycle),
+            stored: stored,
+            fields: ThresholdDraftFields.percent,
+            in: registry,
+            commit: { warning, critical in
+                try await save(warning, critical, accountID, provider, window, cycle)
             },
             onError: { error in
                 onError(error)
@@ -457,6 +492,19 @@ enum SettingsEditors {
                 onError(error)
             }
         )
+    }
+
+    static func accountThresholdsSave(_ model: AppModel) -> AccountThresholdsSave {
+        { warning, critical, accountID, provider, window, cycle in
+            try await model.setAccountThresholds(
+                warning: warning,
+                critical: critical,
+                accountID: accountID,
+                provider: provider,
+                window: window,
+                cycle: cycle
+            )
+        }
     }
 
     /// The model calls `SettingsView` hands the Alerts and Warm-up panes.

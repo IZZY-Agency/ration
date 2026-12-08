@@ -114,7 +114,7 @@ struct FocusModel: Equatable {
         phases: [UUID: InUsePhase],
         advice: [SwitchAdvice],
         fableCounts: (UUID) -> Bool,
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair = { _, _ in .default },
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair = { _, _ in .default },
         pinnedHeroID: UUID? = nil,
         now: Date
     ) -> FocusModel {
@@ -315,16 +315,17 @@ struct FocusModel: Equatable {
     // MARK: - Warnings
 
     /// Uses the same `>=` comparison as `AlertTier.forUsed`, per window and
-    /// per provider, over the windows the headroom judgement considers.
+    /// per account (its own pair, or its provider's), over the windows the
+    /// headroom judgement considers.
     private static func warning(
         for candidate: Candidate,
-        thresholds: (Provider, UsageWindowKind) -> ThresholdPair
+        thresholds: (AccountRecord, UsageWindowKind) -> ThresholdPair
     ) -> Warning? {
-        let provider: Provider = candidate.presentation.account.provider
+        let account: AccountRecord = candidate.presentation.account
         var crossed: (kind: UsageWindowKind, window: UsageWindow)?
         for entry in candidate.standing.known {
             let used: Double = 1 - entry.window.remainingFraction
-            guard used >= thresholds(provider, entry.kind).criticalFraction else { continue }
+            guard used >= thresholds(account, entry.kind).criticalFraction else { continue }
             if let current = crossed, current.window.remainingFraction <= entry.window.remainingFraction { continue }
             crossed = entry
         }

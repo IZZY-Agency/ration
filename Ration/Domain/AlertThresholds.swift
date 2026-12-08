@@ -36,6 +36,20 @@ struct ThresholdPair: Codable, Equatable, Sendable {
     var criticalFraction: Double { Double(criticalPercent) / 100 }
 }
 
+extension Provider {
+    /// The usage windows this provider's accounts are alerted on, in the
+    /// order Settings lists them. Deliberately ragged: Cursor bills by spend
+    /// and TypeSafe by balance, so neither has a percent window, and
+    /// `modelWeekly` (Fable) is Claude-only.
+    var alertWindows: [UsageWindowKind] {
+        switch self {
+        case .claude: [.fiveHour, .weekly, .modelWeekly]
+        case .chatGPT: [.fiveHour, .weekly]
+        case .cursor, .typeSafe: []
+        }
+    }
+}
+
 /// Cursor spend thresholds in CENTS. `nil` means that tier is off — Cursor's
 /// API exposes spend with no cap (`CursorSpend` has no denominator), so there
 /// is no honest default to pick and the app never invents one.

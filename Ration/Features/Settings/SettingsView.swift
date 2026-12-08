@@ -153,6 +153,16 @@ struct SettingsView: View {
                     attentionContext: model.presentations,
                     tokenBurn: model.tokenBurn,
                     usageCreditsLeadDays: model.settings.data.resetExpiryLeadDays(provider: presentation.account.provider),
+                    alerts: AccountAlertsInput(
+                        settings: model.settings,
+                        onSetOwnThresholds: { enabled in
+                            model.requestSetOwnThresholds(enabled, accountID: id) { error in
+                                errorMessage = error.localizedDescription
+                            }
+                        },
+                        onSetThresholds: SettingsEditors.accountThresholdsSave(model),
+                        onError: { errorMessage = $0.localizedDescription }
+                    ),
                     // Awaited so `LabelAutosave` can serialize saves, retry a
                     // busy account and keep a failed edit. It does not clear
                     // the banner per attempt: busy retries would wipe other
@@ -306,6 +316,7 @@ struct SettingsView: View {
             AlertsDetailView(
                 settings: model.settings,
                 providers: offeredAccounts.map(\.provider),
+                accounts: offeredAccounts,
                 notificationPermission: model.notificationPermission,
                 onAllowNotifications: { model.requestNotificationPermission() },
                 pendingEdits: model.pendingEdits,

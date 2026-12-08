@@ -237,15 +237,23 @@ enum AlertPolicy {
         spendThresholds: SpendThresholds,
         resetCredits: ResetCreditAlertInput? = nil,
         usageCredits: UsageCreditAlertInput? = nil,
-        lowBalance: LowBalanceAlertInput? = nil
+        lowBalance: LowBalanceAlertInput? = nil,
+        isCurrent: (Date?) -> Bool = { _ in true }
     ) -> (events: [AlertEvent], next: AccountAlertState) {
         var next = previous
         var events: [AlertEvent] = []
+        // `isCurrent` is asked per window with its `resetsAt` (nil for the
+        // spend, which has no boundary): a reading it rejects is treated as
+        // no data, so neither an event nor a watermark comes from it.
+        func snapshotWindow(_ window: UsageWindow?) -> UsageWindow? {
+            guard let window, isCurrent(window.resetsAt) else { return nil }
+            return window
+        }
 
-        evaluateWindow(.fiveHour, window: snapshot?.fiveHour, thresholds: thresholds(.fiveHour), memory: &next.fiveHour, events: &events)
-        evaluateWindow(.weekly, window: snapshot?.weekly, thresholds: thresholds(.weekly), memory: &next.weekly, events: &events)
-        evaluateWindow(.modelWeekly, window: snapshot?.modelWeekly, thresholds: thresholds(.modelWeekly), memory: &next.modelWeekly, events: &events)
-        evaluateSpend(snapshot?.cursorSpend, thresholds: spendThresholds, memory: &next.spend, events: &events)
+        evaluateWindow(.fiveHour, window: snapshotWindow(snapshot?.fiveHour), thresholds: thresholds(.fiveHour), memory: &next.fiveHour, events: &events)
+        evaluateWindow(.weekly, window: snapshotWindow(snapshot?.weekly), thresholds: thresholds(.weekly), memory: &next.weekly, events: &events)
+        evaluateWindow(.modelWeekly, window: snapshotWindow(snapshot?.modelWeekly), thresholds: thresholds(.modelWeekly), memory: &next.modelWeekly, events: &events)
+        evaluateSpend(isCurrent(nil) ? snapshot?.cursorSpend : nil, thresholds: spendThresholds, memory: &next.spend, events: &events)
 
         // Reauth — fire once on entry, re-arm on leaving.
         if case .reauthenticationRequired = state {
