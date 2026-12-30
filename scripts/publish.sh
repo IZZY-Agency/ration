@@ -52,6 +52,7 @@ ALLOW=(
   SECURITY.md
   .github
   .gitignore
+  .gitleaksignore
 )
 # Inside the allowlist, but never exported.
 EXCLUDE=(scripts/private)

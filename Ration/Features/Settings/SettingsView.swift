@@ -302,7 +302,8 @@ struct SettingsView: View {
                 onSetProviderShow: { item, provider, enabled in
                     perform { try await model.setShows(item, for: provider, enabled) }
                 },
-                tokenBurn: model.tokenBurn
+                tokenBurn: model.tokenBurn,
+                codexUsage: model.codexUsage
             )
         case .claudeCode:
             if let claudeCode {
@@ -416,6 +417,8 @@ struct SettingsView: View {
         guard let resolved else { return }
         appliedRequestSerial = resolved.serial
         selection = resolved.selection
+        // After this delivery: it comes from inside the publisher's `willSet`.
+        Task { selectionRequest?.consume(resolved.serial) }
     }
 
     private func refreshNow() {

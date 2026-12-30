@@ -56,6 +56,8 @@ struct MenuBarView: View {
     /// works, so the row says only that alerts cannot NOTIFY.
     var notificationProblem: NotificationAccess.Problem? = nil
     var onOpenNotificationSettings: () -> Void = {}
+    /// The footer's Statistics button.
+    var onStatistics: () -> Void = {}
     var onAllowNotifications: () -> Void = {}
     /// The attention drop is on screen. The panel never takes focus, so its ✕
     /// is mouse-only; this offers the same dismissal from the keyboard.
@@ -1029,6 +1031,7 @@ struct MenuBarView: View {
             footerButton("Refresh", systemImage: "arrow.clockwise", shortcut: "r", action: onRefresh)
             keepAwakeButton
             footerButton("History", systemImage: "chart.xyaxis.line", action: onHistory)
+            footerButton(.statisticsTitle, systemImage: "chart.bar.xaxis", action: onStatistics)
             footerButton("Settings", systemImage: "gearshape", shortcut: ",", action: onSettings)
             footerButton("About", systemImage: "info.circle", action: onAbout)
             Spacer()

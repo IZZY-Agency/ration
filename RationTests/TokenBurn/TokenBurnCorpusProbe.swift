@@ -19,7 +19,7 @@ final class TokenBurnCorpusProbe: XCTestCase {
             throw XCTSkip("runs only with TEST_RUNNER_TOKEN_BURN_CORPUS, _EXPECTED and _BEFORE_HOUR")
         }
         let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: expectedPath))) as! [String: Int]
-        let root = URL(fileURLWithPath: corpus, isDirectory: true)
+        let root = try XCTUnwrap(LogFolder(URL(fileURLWithPath: corpus, isDirectory: true)))
         let cutoff = Date(timeIntervalSince1970: beforeHour * 3600)
         let work = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: work) }
@@ -28,7 +28,7 @@ final class TokenBurnCorpusProbe: XCTestCase {
         let clock = ContinuousClock()
         let full = try TokenBurnScanner(databaseURL: work.appending(path: "full.sqlite"))
         var report = TokenBurnScanner.Report()
-        let elapsed = try await clock.measure { report = try await full.scan(root: root) }
+        let elapsed = try await clock.measure { report = try await full.scan(root) }
         let peakAfter = Self.peakResidentMB()
         let all = try await full.summary()
         let upToCutoff = Self.sum(try await full.totals(from: .distantPast, to: cutoff))
@@ -47,16 +47,16 @@ final class TokenBurnCorpusProbe: XCTestCase {
         // Replay: stop after a third of the files, reopen, finish.
         let replayURL = work.appending(path: "replay.sqlite")
         let first = try TokenBurnScanner(databaseURL: replayURL)
-        _ = try await first.scan(root: root, stopAfterCommits: max(1, report.filesSeen / 3))
+        _ = try await first.scan(root, stopAfterCommits: max(1, report.filesSeen / 3))
         await first.close()
         let second = try TokenBurnScanner(databaseURL: replayURL)
-        _ = try await second.scan(root: root)
+        _ = try await second.scan(root)
         let replayed = Self.sum(try await second.totals(from: .distantPast, to: cutoff))
         XCTAssertEqual(replayed.replies, upToCutoff.replies)
         XCTAssertEqual(replayed.tokens, upToCutoff.tokens)
 
         // A second pass reads only what sessions appended meanwhile.
-        let again = try await full.scan(root: root)
+        let again = try await full.scan(root)
         print("PROBE rescan: \(again.filesUnchanged) unchanged, \(again.filesRead) read, \(again.bytesRead) bytes")
         XCTAssertGreaterThan(again.filesUnchanged, report.filesSeen * 9 / 10)
     }

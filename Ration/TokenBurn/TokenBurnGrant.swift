@@ -49,3 +49,30 @@ struct TokenBurnSettings: Codable, Equatable, Sendable {
         period = (try? container.decodeIfPresent(TokenBurnPeriod.Choice.self, forKey: .period)) ?? .last30Days
     }
 }
+
+/// Stop and forget, in a way that a quit at any point cannot undo. A marker
+/// beside the counts is made first, in one step: while it is there, the next
+/// launch, or turning the feature on, finishes the job before anything else.
+struct UsageForgetting: Sendable {
+    let settings: JSONFileStore<TokenBurnSettings>
+    let databaseURL: URL
+
+    private var marker: URL { databaseURL.appendingPathExtension("forget") }
+
+    /// Before the counting is stopped: that can take a while.
+    func begin() throws {
+        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: marker, options: .atomic)
+    }
+
+    var isBegun: Bool { FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)) }
+
+    /// Deletes the grant, the settings and the counts. No store may be open.
+    /// The marker stays: only `end` removes it, once nobody has asked again.
+    func erase() async throws {
+        try await settings.save(TokenBurnSettings())
+        try TokenBurnStore.destroy(at: databaseURL)
+    }
+
+    func end() throws { try FileManager.default.removeItem(at: marker) }
+}

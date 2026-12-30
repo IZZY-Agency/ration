@@ -138,3 +138,17 @@ shows Priority Tier requests this month, the card's figures are lower bounds
 advisory: they follow the reported cost, so they can arrive after the budget is
 already spent.
 
+## Codex usage is not split by account, and older sessions are not counted (accepted 2026-12-30)
+
+Statistics shows Codex's use as a whole. A Codex log names the account that
+began the session, not the one signed in when it was resumed, so a per-account
+figure would be wrong after a switch.
+
+Only logs with a `token_usage_record` per reply are counted. Older ones hold
+only `token_count` events, which repeat a reply's usage and carry no id, so
+counting them would double some replies. Settings › Features says how many such
+logs there are.
+
+The logs do not say how long a cache write is kept. OpenAI charges twice as much
+for 12 hours as for 30 minutes; Ration uses the 30-minute price and marks the
+figure "at least".

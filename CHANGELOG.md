@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.15.0
+
+- New: a Statistics window, opened from the popover next to History. It shows
+  how many tokens each model used, in and out, and what they would cost at API
+  list prices, per day and per model.
+- New: Codex usage. Turn it on in Settings › Features and choose Codex's
+  folder, and Ration counts Codex's tokens from its session logs, compressed
+  ones included. Off by default. Codex's use is shown as a whole, not per
+  account: its logs don't say which account used a resumed session.
+- Claude plan value knows the current models: Fable 5.2, Opus 5.6, Sonnet 5.6
+  and Haiku 5.5 now have a price, so their use is no longer missing from the
+  total. Prices are Anthropic's list prices of December 30, 2026.
+- Sonnet 5.5 cache reads cost half of what Ration counted before.
+- Haiku 5.5 is priced by prompt length, with Anthropic's higher rate above
+  100,000 tokens. Use that earlier versions counted shows as "at least".
+- Stop and forget is finished at the next launch if Ration quits half way, and
+  says so when it can't delete the counts.
+- Claude plan value says when it can't read its folder, and asks for access
+  again when another folder has taken its place.
+- Ration never deletes its plan value counts by itself, even when it can't read
+  them. Only Stop and forget does.
+
 ## 1.14.0
 
 - An account can have its own alert thresholds. In Settings, open the

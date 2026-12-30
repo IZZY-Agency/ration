@@ -5,6 +5,18 @@ import XCTest
 /// header's STALE click. Each request moves the selection exactly once.
 @MainActor
 final class SettingsSelectionRequestTests: XCTestCase {
+    /// A window opened later does not follow a request already applied, and
+    /// the next request is still newer than any applied before.
+    func testAnAppliedRequestIsNotFollowedAgain() {
+        let request = SettingsSelectionRequest(initial: .features)
+        request.consume(1)
+        XCTAssertNil(request.latest)
+        request.request(.general)
+        XCTAssertEqual(request.latest?.serial, 2)
+        request.consume(1)
+        XCTAssertNotNil(request.latest, "an older one's mark leaves it")
+    }
+
     private func account() -> AccountRecord {
         AccountRecord(
             id: UUID(), provider: .cursor, label: "Team",

@@ -2,8 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Counts Claude Code usage from the session logs under one folder (spec §5.1).
-/// Opens only `*.jsonl` regular files, keeps no path, and commits each file on
+/// Counts usage from the session logs under one folder (spec §5.1), Claude
+/// Code's or Codex's (`UsageLogFormat`). Opens only log files, keeps no path, and commits each file on
 /// its own: a quit or crash mid-scan loses nothing and counts nothing twice.
 actor TokenBurnScanner {
     struct Report: Equatable, Sendable {
@@ -22,11 +22,11 @@ actor TokenBurnScanner {
 
     private let store: TokenBurnStore
     private let reader: LineReader
-    private let decoder = ReplyLineDecoder()
-
+    private let format: UsageLogFormat
     private let batchSize: Int
 
-    init(databaseURL: URL, reader: LineReader = LineReader(), batchSize: Int = 5_000) throws {
+    init(databaseURL: URL, format: UsageLogFormat = .claudeCode, reader: LineReader = LineReader(), batchSize: Int = 5_000) throws {
+        self.format = format
         store = try TokenBurnStore(url: databaseURL)
         self.reader = reader
         self.batchSize = batchSize
@@ -68,27 +68,104 @@ actor TokenBurnScanner {
 
     private struct StopEarly: Error {}
 
+    /// What one file's lines have added since its last commit.
+    private final class FileReading {
+        private var pass: TokenBurnStore.FilePass
+        private var decoder: any UsageLineDecoder
+        private let store: TokenBurnStore
+        private let batchSize: Int
+        var count: Int { pass.replies.count }
+
+        init(pass: TokenBurnStore.FilePass, decoder: any UsageLineDecoder, store: TokenBurnStore, batchSize: Int) {
+            self.pass = pass
+            self.decoder = decoder
+            self.store = store
+            self.batchSize = batchSize
+        }
+
+        func take(_ line: Data) {
+            switch decoder.decode(line) {
+            case .reply(let reply): pass.replies.append(reply)
+            case .malformed: pass.malformed += 1
+            case .notAReply: break
+            }
+        }
+
+        /// What `write` has added, for the report once it is committed.
+        private(set) var written = TokenBurnStore.CommitResult()
+        private(set) var writtenMalformed = 0
+
+        func takeAndWrite(_ line: Data) throws {
+            take(line)
+            if count >= batchSize { try write() }
+        }
+
+        /// Writes what was taken so far, inside the caller's transaction.
+        func write(checkpoint: Int64 = 0, size: Int64 = 0, mtime: Int64 = 0, tail: Int64 = 0, oversized: Int = 0) throws {
+            let pass = finish(checkpoint: checkpoint, size: size, mtime: mtime, tail: tail, oversized: oversized)
+            let result = try store.write(pass)
+            written.counted += result.counted
+            written.duplicates += result.duplicates
+            writtenMalformed += pass.malformed
+        }
+
+        /// The pass to commit; the next one starts empty after it.
+        func finish(checkpoint: Int64, size: Int64, mtime: Int64, tail: Int64, oversized: Int) -> TokenBurnStore.FilePass {
+            pass.checkpoint = checkpoint
+            pass.size = size
+            pass.mtime = mtime
+            pass.tail = tail
+            pass.oversized = oversized
+            pass.context = decoder.context
+            defer {
+                pass.replies = []
+                pass.malformed = 0
+                pass.rebuild = false
+            }
+            return pass
+        }
+    }
+
     /// Ends the pass after that many commits (a file, or a batch inside one),
     /// as a kill would (tests and `TokenBurnCorpusProbe`). `progress` gets
     /// (files done, files in this pass): (0, M) first, then once per file.
-    func scan(root: URL, stopAfterCommits: Int? = nil,
+    func scan(_ root: LogFolder, stopAfterCommits: Int? = nil,
               progress: (@Sendable (Int, Int) -> Void)? = nil) throws -> Report {
         var report = Report()
         let known = try store.fileStates()
         var seen = Set<TokenBurnStore.FileIdentity>()
         var commits = 0
-        let files = Self.logFiles(under: root)
+        // The folder is held first, then listed and read as held: neither it
+        // nor anything in it can be swapped for a link that leads elsewhere.
+        let folder = try root.open()
+        defer { Darwin.close(folder) }
+        let listing = try format.logFiles(in: folder)
+        let files = listing.files
+        report.filesUnreadable += listing.unlisted
+        // Whether some log is still there could not be told.
+        var unsure = listing.unlisted > 0
         progress?(0, files.count)
         do {
-            for (index, url) in files.enumerated() {
+            for (index, path) in files.enumerated() {
                 try Task.checkCancellation()
                 defer { progress?(index + 1, files.count) }
                 report.filesSeen += 1
-                let fd = open(url.path(percentEncoded: false), O_RDONLY | O_NOFOLLOW)
-                guard fd >= 0 else { report.filesUnreadable += 1; continue }
+                let fd = openat(folder, path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK)
+                guard fd >= 0 else {
+                    // Codex swaps a log for its compressed copy: one listed,
+                    // then gone, is seen by the next pass as what replaced it.
+                    let gone = errno == ENOENT
+                    if !gone || format != .codex { report.filesUnreadable += 1 }
+                    if !gone { unsure = true }
+                    continue
+                }
                 defer { Darwin.close(fd) }
                 var info = stat()
-                guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { report.filesUnreadable += 1; continue }
+                guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+                    report.filesUnreadable += 1
+                    unsure = true
+                    continue
+                }
                 let identity = TokenBurnStore.FileIdentity(
                     device: Int64(info.st_dev), inode: Int64(info.st_ino),
                     birth: Int64(info.st_birthtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_birthtimespec.tv_nsec))
@@ -104,60 +181,80 @@ actor TokenBurnScanner {
                 // are the ones read last time; otherwise the file was rewritten
                 // and is read again from the top (counted replies stay counted,
                 // so nothing doubles).
+                // A compressed log never grows and is read whole.
+                let isCompressed = path.hasSuffix(".zst")
                 var start: Int64 = 0
-                if let previous, previous.checkpoint > 0, previous.checkpoint <= size,
+                if !isCompressed, let previous, previous.checkpoint > 0, previous.checkpoint <= size,
                    Self.tail(fd, before: previous.checkpoint) == previous.tail {
                     start = previous.checkpoint
                 }
-                var pass = TokenBurnStore.FilePass(identity: identity, rebuild: (previous?.checkpoint ?? 0) > 0 && start == 0,
-                                                   checkpoint: start, size: start)
+                let reading = FileReading(
+                    pass: .init(identity: identity, rebuild: (previous?.checkpoint ?? 0) > 0 && start == 0, checkpoint: start, size: start),
+                    decoder: format.decoder(context: start > 0 ? previous?.context : nil), store: store, batchSize: batchSize)
                 // A batch records its checkpoint as the size and no time, so a
                 // pass cut short is never mistaken for an unchanged file.
                 func commit(through checkpoint: Int64, size recordedSize: Int64, mtime recordedTime: Int64, oversized: Int) throws {
-                    pass.checkpoint = checkpoint
-                    pass.size = recordedSize
-                    pass.mtime = recordedTime
-                    pass.oversized = oversized
-                    pass.tail = Self.tail(fd, before: checkpoint) ?? 0
-                    let result = try store.commit(pass)
+                    let pass = reading.finish(checkpoint: checkpoint, size: recordedSize, mtime: recordedTime,
+                                              tail: Self.tail(fd, before: checkpoint) ?? 0, oversized: oversized)
+                    add(try store.commit(pass), malformed: pass.malformed)
+                    try committed()
+                }
+                func add(_ result: TokenBurnStore.CommitResult, malformed: Int) {
                     report.repliesCounted += result.counted
                     report.duplicatesIgnored += result.duplicates
-                    report.malformedLines += pass.malformed
-                    pass.replies.removeAll(keepingCapacity: true)
-                    pass.malformed = 0
-                    pass.rebuild = false
+                    report.malformedLines += malformed
+                }
+                func committed() throws {
                     commits += 1
                     if let stopAfterCommits, commits >= stopAfterCommits { throw StopEarly() }
                 }
-                let decoder = self.decoder
                 let batchSize = self.batchSize
                 var position = start
                 var oversized = 0
                 var outcome: LineReader.Outcome
                 do {
-                    while true {
-                        outcome = try reader.read(fd: fd, from: position, to: size) { line, _ in
-                            switch decoder.decode(line) {
-                            case .reply(let reply): pass.replies.append(reply)
-                            case .malformed: pass.malformed += 1
-                            case .notAReply: break
-                            }
-                            return pass.replies.count >= batchSize
+                    if isCompressed {
+                        // Written in batches, so it is never in memory whole,
+                        // but committed as one: a batch could not be resumed.
+                        try store.begin()
+                        do {
+                            outcome = try reader.readZstd(fd: fd) { try reading.takeAndWrite($0) }
+                            try Task.checkCancellation()
+                            outcome.checkpoint = size
+                            try reading.write(checkpoint: size, size: size, mtime: mtime, tail: Self.tail(fd, before: size) ?? 0,
+                                              oversized: outcome.oversized)
+                            try store.end()
+                        } catch {
+                            store.rollBack()
+                            throw error
                         }
-                        oversized += outcome.oversized
-                        guard outcome.stopped else { break }
-                        // A full batch: commit it with its own checkpoint.
-                        try Task.checkCancellation()
-                        try commit(through: outcome.checkpoint, size: outcome.checkpoint, mtime: 0, oversized: outcome.oversized)
-                        position = outcome.checkpoint
+                        oversized = outcome.oversized
+                        add(reading.written, malformed: reading.writtenMalformed)
+                    } else {
+                        while true {
+                            outcome = try reader.read(fd: fd, from: position, to: size) { line, _ in
+                                reading.take(line)
+                                return reading.count >= batchSize
+                            }
+                            oversized += outcome.oversized
+                            guard outcome.stopped else { break }
+                            // A full batch: commit it with its own checkpoint.
+                            try Task.checkCancellation()
+                            try commit(through: outcome.checkpoint, size: outcome.checkpoint, mtime: 0, oversized: outcome.oversized)
+                            position = outcome.checkpoint
+                        }
                     }
-                } catch is POSIXError {
+                } catch where error is POSIXError || error is ZstdFailure {
                     // Batches already committed stay; the rest is read next pass.
                     report.filesUnreadable += 1
                     continue
                 }
-                try Task.checkCancellation()
-                try commit(through: outcome.checkpoint, size: size, mtime: mtime, oversized: outcome.oversized)
+                if isCompressed {
+                    try committed()
+                } else {
+                    try Task.checkCancellation()
+                    try commit(through: outcome.checkpoint, size: size, mtime: mtime, oversized: outcome.oversized)
+                }
                 report.filesRead += 1
                 report.bytesRead += size - start
                 report.oversizedLines += oversized
@@ -167,7 +264,7 @@ actor TokenBurnScanner {
             report.stoppedEarly = true
             return report
         }
-        try store.markGone(notIn: seen)
+        if !unsure { try store.markGone(notIn: seen) }
         return report
     }
 
@@ -181,18 +278,5 @@ actor TokenBurnScanner {
         let got = bytes.withUnsafeMutableBytes { pread(fd, $0.baseAddress, length, off_t(offset - Int64(length))) }
         guard got == length else { return nil }
         return SHA256.hash(data: bytes).withUnsafeBytes { Int64(bitPattern: $0.loadUnaligned(as: UInt64.self)) }
-    }
-
-    /// `*.jsonl` regular files under `root`; symlinks are skipped, never followed.
-    static func logFiles(under root: URL) -> [URL] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return [] }
-        var files: [URL] = []
-        for case let url as URL in walker where url.pathExtension == "jsonl" {
-            guard let values = try? url.resourceValues(forKeys: keys),
-                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-            files.append(url)
-        }
-        return files.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
     }
 }

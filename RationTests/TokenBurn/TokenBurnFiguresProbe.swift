@@ -24,7 +24,7 @@ final class TokenBurnFiguresProbe: XCTestCase {
         let scanner = try TokenBurnScanner(databaseURL: work.appending(path: "figures.sqlite"))
         var report = TokenBurnScanner.Report()
         let elapsed = try await ContinuousClock().measure {
-            report = try await scanner.scan(root: URL(fileURLWithPath: corpus, isDirectory: true))
+            report = try await scanner.scan(XCTUnwrap(LogFolder(URL(fileURLWithPath: corpus, isDirectory: true))))
         }
         let now = Date()
         let calendar = Calendar.current

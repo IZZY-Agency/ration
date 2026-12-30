@@ -578,6 +578,9 @@ final class AppModel: ObservableObject {
     weak var codex: CodexModel?
     /// "Claude plan value" (token burn); the app owns it.
     weak var tokenBurn: TokenBurnModel?
+    /// The Statistics window's model; the app owns it.
+    weak var statistics: StatisticsModel?
+    weak var codexUsage: CodexUsageModel?
 
     /// Warm-up's own banner row. Computed on every read from live accounts,
     /// snapshots and `autoStartFailures`; it shares no storage with
@@ -887,6 +890,17 @@ final class AppModel: ObservableObject {
     private var seenReadingAt: [UUID: Date] = [:]
 
     var accounts: [AccountRecord] { accountStore.accounts }
+
+    /// For the Statistics filter: the Claude accounts, paused ones too (their
+    /// use is real), now and after every change.
+    var statisticsAccounts: AnyPublisher<[StatisticsAccount], Never> {
+        accountStore.$accounts.map { accounts in
+            accounts.filter { $0.provider == .claude }
+                .map { StatisticsAccount(id: $0.id, label: $0.historyLabel, renewalDay: $0.billingRenewalDay) }
+        }
+        .removeDuplicates()
+        .eraseToAnyPublisher()
+    }
     /// Usage history store, exposed read-only for the UI (charts/rollups).
     var history: UsageHistoryStore { historyStore }
     /// App settings, exposed read-only for the UI (e.g. the sort toggle).

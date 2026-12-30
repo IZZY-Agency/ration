@@ -13,6 +13,9 @@ settings:
     ENABLE_STRICT_OBJC_MSGSEND: YES
     GCC_WARN_UNDECLARED_SELECTOR: YES
     CLANG_WARN_DOCUMENTATION_COMMENTS: YES
+    # The zstd decoder's module map (Ration/ThirdParty/zstd), for the app and
+    # for the tests that import it.
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Ration/ThirdParty/zstd
 
 targets:
   Ration:
@@ -22,6 +25,11 @@ targets:
       - path: Ration
         excludes:
           - Ration.entitlements
+          - ThirdParty/zstd/README.md
+          - ThirdParty/zstd/zstddeclib.c
+      # Vendored C, unmodified: its warnings are not ours to fix.
+      - path: Ration/ThirdParty/zstd/zstddeclib.c
+        compilerFlags: ["-w"]
     dependencies:
       # Token burn store (system library, no package).
       - sdk: libsqlite3.tbd
@@ -31,8 +39,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: agency.izzy.ration
         PRODUCT_NAME: Ration
         PRODUCT_MODULE_NAME: Ration
-        MARKETING_VERSION: "1.14.0"
-        CURRENT_PROJECT_VERSION: 113
+        MARKETING_VERSION: "1.15.0"
+        CURRENT_PROJECT_VERSION: 114
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Ration
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 IZZY.Agency"

@@ -21,7 +21,7 @@ final class SQLiteDatabase {
 
     private var handle: OpaquePointer?
 
-    init(url: URL) throws {
+    init(url: URL, busyTimeout: Int32 = 5_000) throws {
         var db: OpaquePointer?
         let code = sqlite3_open_v2(url.path(percentEncoded: false), &db,
                                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil)
@@ -31,7 +31,7 @@ final class SQLiteDatabase {
             throw Failure(code: code, message: message)
         }
         handle = db
-        sqlite3_busy_timeout(db, 5_000)
+        sqlite3_busy_timeout(db, busyTimeout)
     }
 
     deinit { close() }

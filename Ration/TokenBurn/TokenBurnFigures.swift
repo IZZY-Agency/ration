@@ -93,7 +93,7 @@ enum TokenBurnFigures {
         }
         var day = range.start
         while day < range.end {
-            let next = calendar.date(byAdding: .day, value: 1, to: day)!
+            let next = calendar.endOfDay(day)
             let inDay = rows.filter { $0.minute >= minute(day) && $0.minute < minute(next) }
             var values: [TokenBurnOwner: PlanValue] = [:]
             for (owner, group) in Dictionary(grouping: inDay, by: \.owner) {
@@ -122,7 +122,7 @@ enum TokenBurnFigures {
     /// differs per account, so it starts at the earliest current cycle.
     static func chartRange(accounts: [TokenBurnAccount], choice: TokenBurnPeriod.Choice, now: Date,
                            calendar: Calendar) -> (start: Date, end: Date) {
-        let tonight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
+        let tonight = calendar.endOfDay(now)
         let starts = choice == .billingCycle
             ? accounts.map { TokenBurnPeriod.current(choice: choice, renewalDay: $0.renewalDay, now: now, calendar: calendar).start }
             : []

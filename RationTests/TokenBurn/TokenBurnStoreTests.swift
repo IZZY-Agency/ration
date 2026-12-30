@@ -92,20 +92,70 @@ final class TokenBurnStoreTests: XCTestCase {
         XCTAssertEqual(rows.map(\.total.tokens.input), [110, 40], "files merge within a minute")
     }
 
-    /// Nothing has shipped: a store from an older schema is rebuilt, not migrated.
-    func testAnOlderSchemaIsRebuilt() throws {
-        let old = try SQLiteDatabase(url: url)
-        try old.execute("""
-            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO meta VALUES('schema', '2');
-            CREATE TABLE usage(file INTEGER, hour INTEGER);
-            INSERT INTO usage VALUES(1, 2);
-            """)
-        old.close()
-        let store = try TokenBurnStore(url: url)
-        XCTAssertEqual(try store.summary().replies, 0)
-        try store.commit(pass(fileA, [reply("1")]))
-        XCTAssertEqual(try store.summary().replies, 1)
+    /// Builds up to 1.14.0 checked Haiku 5.5 against 200K and wrote 0. Such
+    /// rows stay "unverified" whenever they were written, also by an old build
+    /// run again after this one; what this build checked stays checked.
+    func testHaikuRowsFromShippedBuildsAreUnverified() throws {
+        func classes() throws -> [String: Bool] {
+            let store = try TokenBurnStore(url: url)
+            let totals = try store.minuteTotals(fromMinute: 0, toMinute: .max)
+            return Dictionary(uniqueKeysWithValues: totals.map { ("\($0.total.priceClass.model)@\($0.minute % 60)", $0.total.priceClass.promptSizeUnverified) })
+        }
+        do {
+            let store = try TokenBurnStore(url: url)
+            try store.commit(pass(fileA, [reply("1"), reply("2", model: "claude-haiku-5-5")], checkpoint: 77))
+        }
+        do {
+            let shipped = try SQLiteDatabase(url: url)
+            try shipped.execute("ALTER TABLE files DROP COLUMN context")
+            try shipped.execute("INSERT INTO usage SELECT file, minute + 1, model, speed, geo, tier, 0, input, output, cache_read, cache_5m, cache_1h, cache_unsplit, web_searches, replies FROM usage")
+            shipped.close()
+        }
+        XCTAssertEqual(try classes(), ["claude-opus-5-5@15": false, "claude-opus-5-5@16": false,
+                                       "claude-haiku-5-5@15": false, "claude-haiku-5-5@16": true])
+        XCTAssertEqual(try TokenBurnStore(url: url).fileStates()[fileA]?.checkpoint, 77)
+    }
+
+    /// Shipped builds delete any store whose schema is not 3, so going back
+    /// to one must still find 3.
+    func testTheStoreStillOpensInShippedBuilds() throws {
+        try TokenBurnStore(url: url).close()
+        let db = try SQLiteDatabase(url: url)
+        defer { db.close() }
+        XCTAssertEqual(try db.prepare("SELECT value FROM meta WHERE key = 'schema'").query(), [[.text("3")]])
+    }
+
+    /// Only Stop and forget deletes a store.
+    func testABusyUnreadableOrUnknownStoreIsNeverDeleted() throws {
+        var store: TokenBurnStore? = try TokenBurnStore(url: url)
+        try store?.commit(pass(fileA, [reply("1")]))
+        store?.close()
+        store = nil     // its statements keep the connection open until then
+        let other = try SQLiteDatabase(url: url)
+        try other.execute("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE meta SET value = value;")
+        XCTAssertThrowsError(try TokenBurnStore(url: url, busyTimeout: 50))
+        try other.execute("ROLLBACK; UPDATE meta SET value = '2' WHERE key = 'schema'")
+        other.close()
+        XCTAssertThrowsError(try TokenBurnStore(url: url)) { XCTAssertTrue($0 is TokenBurnStore.UnknownSchema) }
+        let restored = try SQLiteDatabase(url: url)
+        try restored.execute("UPDATE meta SET value = '3' WHERE key = 'schema'")
+        restored.close()
+        XCTAssertEqual(try TokenBurnStore(url: url).summary().replies, 1)
+
+        for (name, loss) in [("no-marker", "DELETE FROM meta"), ("no-keys", "DROP TABLE reply_keys")] {
+            let partial = directory.appending(path: "\(name).sqlite")
+            try TokenBurnStore(url: partial).close()
+            let db = try SQLiteDatabase(url: partial)
+            try db.execute(loss)
+            db.close()
+            XCTAssertThrowsError(try TokenBurnStore(url: partial), name)
+        }
+
+        let damaged = directory.appending(path: "damaged.sqlite")
+        let bytes = Data(repeating: 0x41, count: 8_192)
+        try bytes.write(to: damaged)
+        XCTAssertThrowsError(try TokenBurnStore(url: damaged))
+        XCTAssertEqual(try Data(contentsOf: damaged), bytes)
     }
 
     // MARK: Sign-in spans (spec §10)
@@ -194,8 +244,9 @@ final class TokenBurnStoreTests: XCTestCase {
         var first = pass(fileA, [])
         first.mtime = 1_700_000_000_123_456_789
         first.tail = -42
+        first.context = "{}"
         try store.commit(first)
-        XCTAssertEqual(try store.fileStates()[fileA], TokenBurnStore.FileState(checkpoint: 50, size: 50, mtime: 1_700_000_000_123_456_789, tail: -42, gone: false))
+        XCTAssertEqual(try store.fileStates()[fileA], TokenBurnStore.FileState(checkpoint: 50, size: 50, mtime: 1_700_000_000_123_456_789, tail: -42, context: "{}", gone: false))
     }
 
     /// Text is stored byte for byte, NUL included, so an

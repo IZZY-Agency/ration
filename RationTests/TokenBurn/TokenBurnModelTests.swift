@@ -38,7 +38,10 @@ final class FakeFolderAccess: TokenBurnFolderAccess, @unchecked Sendable {
             return true
         }
     }
-    func stopAccessing(_ url: URL) { lock.withLock { _accessing.removeAll { $0 == url } } }
+    /// One hold per call, as macOS counts them.
+    func stopAccessing(_ url: URL) {
+        lock.withLock { if let index = _accessing.firstIndex(of: url) { _accessing.remove(at: index) } }
+    }
 }
 
 final class FakeSignInReader: @unchecked Sendable {
@@ -240,6 +243,95 @@ final class TokenBurnModelTests: XCTestCase {
         XCTAssertEqual(saved, TokenBurnSettings(), "grant forgotten")
         await model.scanNow()
         XCTAssertFalse(exists(databaseURL), "a later pass writes nothing")
+    }
+
+    /// Quit after it was asked for: the next launch finishes it.
+    func testAForgetCutShortIsFinishedAtLaunch() async throws {
+        let first = makeModel()
+        _ = await first.enable(folder: projects)
+        await first.scanNow()
+        await first.stop()
+        let settings = JSONFileStore(fileURL: settingsURL, defaultValue: TokenBurnSettings())
+        try UsageForgetting(settings: settings, databaseURL: databaseURL).begin()
+        let second = makeModel()
+        await second.start()
+        XCTAssertEqual(second.phase, .off)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: databaseURL.path(percentEncoded: false)))
+        let left = try await settings.load()
+        XCTAssertEqual(left, TokenBurnSettings())
+    }
+
+    /// Asked for while something else holds the queue: already on record, and
+    /// what was queued before it does not count again.
+    func testAForgetIsOnRecordBeforeItsTurnComes() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        let marker = databaseURL.appendingPathExtension("forget")
+        let again = Task { await model.enable(folder: projects) }
+        let forget = Task { await model.stopAndForget() }
+        for _ in 0..<1_000 where !model.isErasing { await Task.yield() }
+        XCTAssertTrue(model.isErasing)
+        XCTAssertFalse(model.isShown)
+        _ = await again.value
+        let forgotten = await forget.value
+        XCTAssertTrue(forgotten)
+        XCTAssertEqual(model.phase, .off)
+        XCTAssertFalse(model.isErasing)
+        for url in [marker, databaseURL] { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path(percentEncoded: false))) }
+        XCTAssertEqual(access.accessing, [])
+    }
+
+    /// Asked for while enabling reads the sign-in: the mark stays until the
+    /// deletion itself is done, and nothing is turned on after it.
+    func testAForgetAskedForWhileTurningOnAlwaysWins() async throws {
+        let settings = JSONFileStore(fileURL: settingsURL, defaultValue: TokenBurnSettings())
+        for yields in 0..<40 {
+            try UsageForgetting(settings: settings, databaseURL: databaseURL).begin()
+            let model = makeModel()
+            var asked = false
+            let enable = Task {
+                asked = true
+                return await model.enable(folder: projects)
+            }
+            while !asked { await Task.yield() }
+            for _ in 0..<yields { await Task.yield() }
+            let forgotten = await model.stopAndForget()
+            _ = await enable.value
+            XCTAssertTrue(forgotten)
+            XCTAssertEqual(model.phase, .off, "\(yields)")
+            let left = try await settings.load()
+            XCTAssertFalse(left.enabled, "\(yields)")
+            for url in [databaseURL, databaseURL.appendingPathExtension("forget")] {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), "\(yields)")
+            }
+            XCTAssertEqual(access.accessing, [], "\(yields)")
+        }
+    }
+
+    /// The folder is there but can't be read: said, and what was counted stays.
+    func testAFolderThatCannotBeReadIsShownAsFailedUntilItCan() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        await model.scanNow()
+        let path = projects.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+        await model.scanNow()
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertEqual(model.summary?.replies, 1)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        await model.scanNow()
+        XCTAssertEqual(model.phase, .ready)
+        await model.stop()
+    }
+
+    func testDamagedSettingsDoNotBlockTurningItOn() async throws {
+        try Data("not json".utf8).write(to: settingsURL)
+        let model = makeModel()
+        await model.start()
+        let enabled = await model.enable(folder: projects)
+        XCTAssertTrue(enabled)
+        await model.stop()
     }
 
     /// Stop and forget while a pass is running leaves no

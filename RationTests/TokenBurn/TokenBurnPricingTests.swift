@@ -45,6 +45,19 @@ final class TokenBurnPricingTests: XCTestCase {
         XCTAssertEqual(us.cents, 550)
     }
 
+    /// Counted before Ration knew Haiku's 100K threshold: the lower rate, so
+    /// the figure is "at least".
+    func testAnUnverifiedPromptSizeIsPricedLowAndMakesTheFigureALowerBound() {
+        let old = TokenBurnStore.UsageTotal(
+            priceClass: PriceClass(model: "claude-haiku-5-5", speed: "standard", geo: "global", tier: "standard", longContext: false,
+                                   promptSizeUnverified: true),
+            tokens: TokenCounts(output: 1_000_000), webSearches: 0, replies: 1)
+        let value = TokenBurnPricing.value(of: [old])
+        XCTAssertEqual(value.cents, 50)
+        XCTAssertEqual(value.assumedTokens, 1_000_000)
+        XCTAssertFalse(value.isComplete)
+    }
+
     func testWebSearchesCostOneCentEachWhateverTheModel() {
         let value = TokenBurnPricing.value(of: [total(tokens: TokenCounts(), searches: 7), total("claude-future-9", tokens: TokenCounts(), searches: 3)])
         XCTAssertEqual(value.cents, 10)

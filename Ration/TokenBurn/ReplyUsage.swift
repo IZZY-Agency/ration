@@ -8,8 +8,12 @@ struct PriceClass: Hashable, Sendable {
     let speed: String
     let geo: String
     let tier: String
-    /// Prompt (input + cache read + cache write) over 200K tokens.
+    /// Prompt (input + cache read + cache write) over the model's threshold
+    /// (`ClaudePriceTable.longContextThreshold(for:)`).
     let longContext: Bool
+    /// Counted before Ration knew the model's threshold: whether the prompt
+    /// was over it is unknown, so the lower price is a lower bound.
+    var promptSizeUnverified = false
 }
 
 struct TokenCounts: Equatable, Sendable {
@@ -101,7 +105,7 @@ struct ReplyLineDecoder {
         let searches = usage.tools?.webSearches ?? 0
         let prompt = tokens.input + tokens.cacheRead + write
         let priceClass = PriceClass(model: model, speed: usage.speed ?? "", geo: usage.geo ?? "", tier: usage.tier ?? "",
-                                    longContext: prompt > ClaudePriceTable.longContextThreshold)
+                                    longContext: prompt > ClaudePriceTable.longContextThreshold(for: model))
         return .reply(ReplyUsage(key: ReplyKey(messageID: id, requestID: request), timestamp: timestamp,
                                  priceClass: priceClass, tokens: tokens, webSearches: searches))
     }

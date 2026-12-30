@@ -76,7 +76,7 @@ final class RationUITests: XCTestCase {
         let aboutWindow = app.windows["About Ration"]
         XCTAssertTrue(aboutWindow.waitForExistence(timeout: 3))
         XCTAssertTrue(aboutWindow.staticTexts["Ration"].exists)
-        XCTAssertTrue(aboutWindow.staticTexts["Version 1.14.0 (113)"].exists)
+        XCTAssertTrue(aboutWindow.staticTexts["Version 1.15.0 (114)"].exists)
         XCTAssertTrue(
             aboutWindow.staticTexts[
                 "Copyright © 2026 IZZY.Agency"

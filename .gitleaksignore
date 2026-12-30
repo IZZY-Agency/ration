@@ -1,0 +1,3 @@
+# zstd's xxHash has a local variable called `data_key` (AVX-512 code): not a key.
+Ration/ThirdParty/zstd/zstddeclib.c:generic-api-key:12546
+Ration/ThirdParty/zstd/zstddeclib.c:generic-api-key:12595

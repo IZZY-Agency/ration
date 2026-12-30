@@ -62,6 +62,9 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     /// Why the last attempt to turn it on did not (spec §6); nil after one
     /// that did.
     @Published private(set) var enableProblem: EnableProblem?
+    /// Stop and forget could not delete everything; turning the switch off
+    /// again tries again.
+    @Published private(set) var forgetFailed = false
 
     enum EnableProblem: Equatable, Sendable {
         /// `~/.claude.json` names no Claude Code sign-in: nothing to count.
@@ -81,7 +84,11 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     /// counting logs, and nobody waits for that.
     private let recorder = SerializedMutationQueue()
     private var scanner: TokenBurnScanner?
-    private var folder: URL?
+    private var folder: URL? {
+        didSet { root = folder.flatMap(LogFolder.init) }
+    }
+    /// The very folder that was granted; another put in its place is refused.
+    private var root: LogFolder?
     private var loop: Task<Void, Never>?
     private var running: Task<Void, Never>?
     private var lastScan: Date?
@@ -138,6 +145,30 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     }
 
     var isEnabled: Bool { phase != .off }
+    var isShown: Bool { isEnabled && !isErasing }
+
+    /// Stop and forget was asked for and is not done: nothing counted is shown
+    /// any more, though a deletion that failed keeps the switch on.
+    @Published private(set) var isErasing = false
+    /// The requests still in the lifecycle queue. Turning it on, or a launch,
+    /// that was queued before one does nothing.
+    private var forgetRequests: Set<UUID> = []
+    private var forgetting: UsageForgetting { UsageForgetting(settings: deps.settings, databaseURL: deps.databaseURL) }
+
+    /// Finishes what was begun. False when Stop and forget was asked for
+    /// (again) meanwhile: the marker is then that request's, and stays for it.
+    /// `asked`: 1 for the request that is being carried out.
+    private func finishForgetting(asked own: Int = 0) async throws -> Bool {
+        if forgetting.isBegun {
+            try await forgetting.erase()
+            // No await from here to the end: no request can slip in between.
+            guard forgetRequests.count <= own else { return false }
+            try forgetting.end()
+        }
+        forgetFailed = false
+        isErasing = false
+        return true
+    }
 
     // MARK: Lifecycle (one at a time: spec §10.1)
 
@@ -162,8 +193,20 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     /// and no settings survive; a pass still running is cancelled and awaited
     /// and the store closed first, so no late write can recreate it.
     func stopAndForget() async -> Bool {
+        // Before anything waits: from here a quit at any point is finished by
+        // the next launch.
+        do { try forgetting.begin() } catch {
+            forgetFailed = true
+            return false
+        }
+        let request = UUID()
+        forgetRequests.insert(request)
+        isErasing = true
         var result = false
-        try? await lifecycle.run { [weak self] in result = await self?.forgetBody() ?? false }
+        try? await lifecycle.run { [weak self] in
+            defer { self?.forgetRequests.remove(request) }
+            result = await self?.forgetBody() ?? false
+        }
         return result
     }
 
@@ -183,6 +226,15 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     }
 
     private func startBody() async {
+        guard forgetRequests.isEmpty else { return }
+        do {
+            guard try await finishForgetting() else { return }
+        } catch {
+            phase = .failed
+            forgetFailed = true
+            isErasing = true
+            return
+        }
         let settings = (try? await deps.settings.load()) ?? TokenBurnSettings()
         period = settings.period
         guard settings.enabled, let bookmark = settings.bookmark else {
@@ -225,6 +277,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     }
 
     private func enableBody(_ url: URL) async -> Bool {
+        guard forgetRequests.isEmpty else { return false }
         // After consent (which names ~/.claude.json), before anything is
         // kept: no sign-in, nothing to count (spec §6).
         let reader = deps.readSignIn
@@ -244,7 +297,12 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         settings.enabled = true
         settings.bookmark = bookmark
         settings.grantedAt = now()
-        do { try await deps.settings.save(settings) } catch {
+        do {
+            if scanner == nil {
+                guard try await finishForgetting() else { throw CancellationError() }
+            }
+            try await deps.settings.save(settings)
+        } catch {
             access.stopAccessing(resolved)
             enableProblem = .failed
             return false
@@ -294,12 +352,12 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         enableProblem = nil
         pendingWrites = []
         do {
-            try TokenBurnStore.destroy(at: deps.databaseURL)
-            try await deps.settings.save(TokenBurnSettings())
+            _ = try await finishForgetting(asked: 1)
             Self.log.info("stopped and forgot")
             return true
         } catch {
             phase = .failed
+            forgetFailed = true
             return false
         }
     }
@@ -404,7 +462,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         guard let scanner, let folder else { return }
         let generation = self.generation
         let started = now()
-        guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else {
+        guard let root, FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else {
             phase = .grantLost
             await publish()
             return
@@ -412,7 +470,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         guard await reading() else { return }
         let clock = ContinuousClock.now
         do {
-            let report = try await scanner.scan(root: folder, progress: { [weak self] done, total in
+            let report = try await scanner.scan(root, progress: { [weak self] done, total in
                 Task { @MainActor [weak self] in self?.progress(done: done, total: total, generation: generation) }
             })
             guard generation == self.generation else { return }
@@ -428,8 +486,13 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
                 """)
         } catch is CancellationError {
             return
+        } catch is LogFolder.Replaced {
+            guard generation == self.generation else { return }
+            phase = .grantLost
         } catch {
             guard generation == self.generation else { return }
+            // What was counted stays shown; the next pass tries again.
+            phase = .failed
             Self.log.error("pass failed")
         }
         await publishAfterRecording()
@@ -528,6 +591,63 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
                                  personalPlanAccounts: personal, observedIdentities: Array(Set(spans.map(\.identity))))
     }
 
+    private struct Attributed: Sendable {
+        let rows: [TokenBurnFigures.Row]
+        let proven: [TokenBurnTimeline.Proven]
+        let resolve: @Sendable (SignInIdentity) -> TokenBurnOwner
+    }
+
+    /// Usage in the range, each minute on the owner it is proven to be.
+    private func attributed(from start: Date, to end: Date, scanner: TokenBurnScanner) async throws -> Attributed {
+        let spans = try await scanner.signInSpans()
+        let proven = TokenBurnTimeline.proven(spans: spans, writes: try await scanner.configWrites())
+        let bindings = try await bindings(links: linksProvider(), spans: spans, scanner: scanner)
+        let minutes = try await scanner.minuteTotals(from: start, to: end)
+        var owners: [SignInIdentity: TokenBurnOwner] = [:]
+        for identity in Set(proven.map(\.identity)) { owners[identity] = bindings.owner(of: identity) }
+        let resolve: @Sendable (SignInIdentity) -> TokenBurnOwner = { [owners] identity in owners[identity] ?? bindings.owner(of: identity) }
+        return Attributed(rows: try await Self.owned(minutes, proven: proven, resolve: resolve), proven: proven, resolve: resolve)
+    }
+
+    /// Off the main actor: a month has tens of thousands of minutes.
+    @concurrent
+    private nonisolated static func owned(_ minutes: [(minute: Int64, total: TokenBurnStore.UsageTotal)], proven: [TokenBurnTimeline.Proven],
+                                          resolve: @Sendable (SignInIdentity) -> TokenBurnOwner) async throws -> [TokenBurnFigures.Row] {
+        try minutes.enumerated().map { index, row in
+            if index.isMultiple(of: 1_024) { try Task.checkCancellation() }
+            return TokenBurnFigures.Row(minute: row.minute,
+                                        owner: TokenBurnAttribution.owner(ofMinute: row.minute, proven: proven, resolve: resolve),
+                                        total: row.total)
+        }
+    }
+
+    /// For the Statistics window: usage in the range, with the account when
+    /// asked for (the same attribution). Empty while off, and when Stop and
+    /// forget comes first.
+    func statisticsRows(from start: Date, to end: Date, byAccount: Bool) async throws -> [StatisticsRow] {
+        guard let scanner else { return [] }
+        let generation = self.generation
+        do {
+            let rows: [StatisticsRow]
+            if byAccount {
+                rows = try await attributed(from: start, to: end, scanner: scanner).rows.map { row in
+                    var account: UUID?
+                    if case .account(let id) = row.owner { account = id }
+                    return StatisticsRow(minute: row.minute, source: .claudeCode, account: account, total: row.total)
+                }
+            } else {
+                rows = try await scanner.minuteTotals(from: start, to: end)
+                    .map { StatisticsRow(minute: $0.minute, source: .claudeCode, account: nil, total: $0.total) }
+            }
+            return generation == self.generation ? rows : []
+        } catch {
+            // Turned off meanwhile (the store was closed), or not wanted any more.
+            guard generation == self.generation, !Task.isCancelled else { return [] }
+            Self.log.error("could not read statistics")
+            throw error
+        }
+    }
+
     /// Summary, per-account values, the pooled lines and History's days;
     /// one computation at a time, in call order.
     private func publish() async {
@@ -543,26 +663,12 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         let choice = period
         do {
             let summary = try await scanner.summary()
-            let spans = try await scanner.signInSpans()
-            let proven = TokenBurnTimeline.proven(spans: spans, writes: try await scanner.configWrites())
-            let bindings = try await bindings(links: linksProvider(), spans: spans, scanner: scanner)
             let earliest = TokenBurnFigures.earliest(accounts: accounts, choice: choice, now: date, calendar: calendar)
-            let minutes = try await scanner.minuteTotals(from: earliest, to: date.addingTimeInterval(60))
+            let attributed = try await attributed(from: earliest, to: date.addingTimeInterval(60), scanner: scanner)
             guard generation == self.generation else { return }
-            var cache: [SignInIdentity: TokenBurnOwner] = [:]
-            func resolve(_ identity: SignInIdentity) -> TokenBurnOwner {
-                if let known = cache[identity] { return known }
-                let resolved = bindings.owner(of: identity)
-                cache[identity] = resolved
-                return resolved
-            }
-            let rows = minutes.map { row in
-                TokenBurnFigures.Row(minute: row.minute, owner: TokenBurnAttribution.owner(ofMinute: row.minute, proven: proven,
-                                                                                           resolve: resolve),
-                                     total: row.total)
-            }
-            let figures = TokenBurnFigures.compute(rows: rows, accounts: accounts, choice: choice, proven: proven,
-                                                   resolve: resolve, now: date, calendar: calendar)
+            let figures = TokenBurnFigures.compute(rows: attributed.rows, accounts: accounts, choice: choice,
+                                                   proven: attributed.proven, resolve: attributed.resolve, now: date,
+                                                   calendar: calendar)
             self.summary = summary
             self.values = figures.values
             self.pooled = figures.pooled

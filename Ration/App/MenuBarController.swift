@@ -55,6 +55,7 @@ final class MenuBarController: NSObject {
     private var settingsSelectionRequest: SettingsSelectionRequest?
     private var aboutWindowController: NSWindowController?
     private var historyWindowController: NSWindowController?
+    private var statisticsWindowController: NSWindowController?
     private var onboardingWindowController: NSWindowController?
     private var signInWindowControllers: [UUID: NSWindowController] = [:]
     private var windowCloseObservers: [ObjectIdentifier: WindowCloseObserver] = [:]
@@ -892,6 +893,7 @@ final class MenuBarController: NSObject {
         settingsSelectionRequest = nil
         aboutWindowController = nil
         historyWindowController = nil
+        statisticsWindowController = nil
         onboardingWindowController = nil
         signInWindowControllers.removeAll()
         windowCloseObservers.removeAll()
@@ -931,6 +933,7 @@ final class MenuBarController: NSObject {
             settingsWindowController,
             aboutWindowController,
             historyWindowController,
+            statisticsWindowController,
             onboardingWindowController
         ].compactMap { $0 } + Array(signInWindowControllers.values)
     }
@@ -1273,6 +1276,36 @@ final class MenuBarController: NSObject {
         focus(controller)
     }
 
+    private func showStatistics() {
+        guard let statistics = model.statistics else { return }
+        prepareForWindowPresentation()
+
+        if let statisticsWindowController {
+            focus(statisticsWindowController)
+            return
+        }
+
+        let viewer = UUID()
+        let controller = makeWindowController(
+            title: String(localized: LocalizedStringResource.statisticsTitle),
+            defaultSize: StatisticsView.defaultSize,
+            minimumSize: StatisticsView.minimumSize,
+            styleMask: standardWindowStyle,
+            escClosable: true,
+            rootView: StatisticsView(model: statistics, viewer: viewer, onOpenFeatures: { [weak self] in
+                self?.showSettings(selecting: .features)
+            })
+        )
+        statisticsWindowController = controller
+        observeClose(of: controller) { [weak self, weak controller] in
+            // The view may outlive its window: reading stops with the window.
+            statistics.close(viewer)
+            guard self?.statisticsWindowController === controller else { return }
+            self?.statisticsWindowController = nil
+        }
+        focus(controller)
+    }
+
     private var standardWindowStyle: NSWindow.StyleMask {
         [.titled, .closable, .miniaturizable, .resizable]
     }
@@ -1332,7 +1365,10 @@ final class MenuBarController: NSObject {
             claudeCode: claudeCode,
             codex: codex,
             appRefresh: appRefresh,
-            room: room
+            room: room,
+            onStatistics: { [weak self] in
+                self?.showStatistics()
+            }
         )
     }
 

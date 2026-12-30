@@ -71,6 +71,16 @@ final class ReplyLineDecoderTests: XCTestCase {
         XCTAssertTrue(over.priceClass.longContext)
     }
 
+    func testHaikuPromptIsLongOver100K() {
+        func isLong(_ input: Int) -> Bool? {
+            guard case .reply(let reply) = decode(TokenBurnFixtures.line(model: "claude-haiku-5-5", input: input, cacheRead: 60_000,
+                                                                         cacheWrite: 0, split5m: 0)) else { return nil }
+            return reply.priceClass.longContext
+        }
+        XCTAssertEqual(isLong(40_000), false, "exactly 100K is not over")
+        XCTAssertEqual(isLong(40_001), true)
+    }
+
     func testNegativeCountIsMalformed() {
         XCTAssertEqual(decode(TokenBurnFixtures.line(output: -1)), .malformed)
     }

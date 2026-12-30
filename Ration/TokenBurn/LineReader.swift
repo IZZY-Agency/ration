@@ -23,15 +23,26 @@ struct LineReader: Sendable {
     }
 
     func read(fd: Int32, from start: Int64, to end: Int64, line: (Data, Int64) throws -> Bool) throws -> Outcome {
+        try read(from: start, to: end, next: { buffer, position in
+            let got = pread(fd, buffer.baseAddress, buffer.count, off_t(position))
+            if got < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return got
+        }, line: line)
+    }
+
+    /// The same over any byte source. `next` fills the buffer with the bytes
+    /// at that offset and returns how many, 0 at the end.
+    func read(from start: Int64, to end: Int64, next: (UnsafeMutableRawBufferPointer, Int64) throws -> Int,
+              line: (Data, Int64) throws -> Bool) throws -> Outcome {
         var outcome = Outcome(checkpoint: start)
         var buffer = Data()          // bytes after the checkpoint (unless skipping)
         var skipping = false         // inside an oversized line
         var position = start
         var chunk = [UInt8](repeating: 0, count: chunkSize)
         while position < end {
+            try Task.checkCancellation()
             let want = Int(min(Int64(chunkSize), end - position))
-            let got = chunk.withUnsafeMutableBytes { pread(fd, $0.baseAddress, want, off_t(position)) }
-            if got < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let got = try chunk.withUnsafeMutableBytes { try next(UnsafeMutableRawBufferPointer(rebasing: $0[..<want]), position) }
             if got == 0 { break }
             let chunkStart = position
             position += Int64(got)

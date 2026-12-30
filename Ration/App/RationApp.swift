@@ -273,6 +273,9 @@ struct RationApp: App {
     @StateObject private var claudeCode: ClaudeCodeModel
     @StateObject private var codex: CodexModel
     @StateObject private var tokenBurn: TokenBurnModel
+    @StateObject private var statistics: StatisticsModel
+    @StateObject private var settingsSelection = SettingsSelectionRequest()
+    @StateObject private var codexUsage: CodexUsageModel
     private let isUITesting: Bool
 
     init() {
@@ -349,6 +352,14 @@ struct RationApp: App {
         claudeCode.writeObserver = tokenBurn
         tokenBurn.linksProvider = { [weak claudeCode] in claudeCode?.state.links ?? [:] }
         _tokenBurn = StateObject(wrappedValue: tokenBurn)
+        // Codex usage: the same terms, with its own consent and store.
+        let codexUsage = CodexUsageModel.live(directory: apiBase)
+        model.codexUsage = codexUsage
+        _codexUsage = StateObject(wrappedValue: codexUsage)
+        // Reads nothing until its window opens.
+        let statistics = StatisticsModel(sources: [tokenBurn, codexUsage], accounts: model.statisticsAccounts)
+        model.statistics = statistics
+        _statistics = StateObject(wrappedValue: statistics)
         self.isUITesting = isUITesting
         _model = StateObject(wrappedValue: model)
         _launchAtLogin = StateObject(wrappedValue: launchAtLogin)
@@ -391,6 +402,7 @@ struct RationApp: App {
                 await claudeCode.start()
                 await codex.start()
                 await tokenBurn.start()
+                await codexUsage.start()
                 // Only now can the wizard's predicate be answered: `start()`
                 // is what loads `AppSettings`.
                 delegate.presentOnboardingIfNeeded()
@@ -439,7 +451,8 @@ struct RationApp: App {
                 onOpenSetupGuide: openSetupGuide,
                 apiSpend: apiSpend,
                 claudeCode: claudeCode,
-                codex: codex
+                codex: codex,
+                selectionRequest: settingsSelection
             )
         }
         .defaultSize(width: SettingsView.minimumWindowWidth, height: 564)
@@ -458,6 +471,14 @@ struct RationApp: App {
             HistoryWindowContent(model: model)
         }
         .defaultSize(width: 720, height: 520)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
+        Window(Text(.statisticsTitle), id: "statistics") {
+            StatisticsWindowContent(statistics: statistics, settingsSelection: settingsSelection,
+                                    showFeaturesInMenuBarController: showFeaturesInMenuBarController)
+        }
+        .defaultSize(StatisticsView.defaultSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
     }
@@ -486,6 +507,15 @@ struct RationApp: App {
         return {
             guard let controller = delegate.menuBarController else { return false }
             controller.showSettings()
+            return true
+        }
+    }
+
+    private var showFeaturesInMenuBarController: () -> Bool {
+        let delegate = appDelegate
+        return {
+            guard let controller = delegate.menuBarController else { return false }
+            controller.showSettings(selecting: .features)
             return true
         }
     }
@@ -545,6 +575,8 @@ struct MenuBarContent: View {
     /// the presenter (`MenuBarController`); content built anywhere else keeps
     /// the fixed default.
     @ObservedObject var room: PopoverRoom = PopoverRoom()
+    /// The footer's Statistics button.
+    var onStatistics: () -> Void = {}
 
     var body: some View {
         menuBarView
@@ -643,6 +675,7 @@ struct MenuBarContent: View {
                 permission: model.notificationPermission
             ),
             onOpenNotificationSettings: NotificationSettingsOpener.open,
+            onStatistics: onStatistics,
             onAllowNotifications: { model.requestNotificationPermission() },
             attentionDropShowing: attentionPresence.isShowing,
             attentionDropSnoozed: settings.dropSnoozed && settings.usageAlertsEnabled,
@@ -798,7 +831,11 @@ private struct MenuBarSceneContent: View {
                 openWindow(id: "sign-in", value: sessionID)
             },
             onOpenSetupGuide: onOpenSetupGuide,
-            attentionPresence: attentionPresence
+            attentionPresence: attentionPresence,
+            onStatistics: {
+                NSApplication.shared.activate()
+                openWindow(id: "statistics")
+            }
         )
     }
 }
@@ -832,6 +869,7 @@ struct SettingsWindowContent: View {
     var apiSpend: APISpendModel? = nil
     var claudeCode: ClaudeCodeModel? = nil
     var codex: CodexModel? = nil
+    var selectionRequest: SettingsSelectionRequest? = nil
 
     var body: some View {
         settingsView
@@ -855,6 +893,7 @@ struct SettingsWindowContent: View {
                 openWindow(id: "sign-in", value: sessionID)
             },
             onOpenSetupGuide: onOpenSetupGuide,
+            selectionRequest: selectionRequest,
             apiSpend: apiSpend,
             claudeCode: claudeCode,
             codex: codex
@@ -888,6 +927,25 @@ private struct HistoryWindowContent: View {
     var body: some View {
         HistoryView(model: model)
             .onExitCommand { dismiss() }
+    }
+}
+
+/// Wraps the Statistics window so Escape dismisses it, matching History.
+private struct StatisticsWindowContent: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
+    let statistics: StatisticsModel
+    let settingsSelection: SettingsSelectionRequest
+    let showFeaturesInMenuBarController: () -> Bool
+
+    var body: some View {
+        StatisticsView(model: statistics, onOpenFeatures: {
+            if showFeaturesInMenuBarController() { return }
+            settingsSelection.request(.features)
+            NSApplication.shared.activate()
+            openWindow(id: "settings")
+        })
+        .onExitCommand { dismiss() }
     }
 }
 

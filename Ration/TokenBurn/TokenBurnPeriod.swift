@@ -18,6 +18,12 @@ enum ClaudePlanPrice {
     }
 }
 
+extension Calendar {
+    /// When the next local day starts. Adding a day to a day's start is not
+    /// the same where clocks skip midnight.
+    func endOfDay(_ date: Date) -> Date { dateInterval(of: .day, for: date)!.end }
+}
+
 /// The span a figure covers (spec §5.4): the billing cycle when the
 /// account's renewal day is known, otherwise the calendar month; or whole
 /// local days ending tonight. Boundaries are local midnights of `calendar`'s
@@ -55,8 +61,9 @@ struct TokenBurnPeriod: Equatable, Sendable {
 
     /// Today and the `count - 1` local days before it.
     private static func days(_ count: Int, endingTonight now: Date, calendar: Calendar) -> TokenBurnPeriod {
-        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
-        return TokenBurnPeriod(start: calendar.date(byAdding: .day, value: -count, to: end)!, end: end, kind: .days(count))
+        let end = calendar.endOfDay(now)
+        let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -count, to: end)!)
+        return TokenBurnPeriod(start: start, end: end, kind: .days(count))
     }
 
     /// The plan price is monthly; a week is not compared with it.

@@ -9,7 +9,13 @@ import Foundation
 /// 64-bit hash. Not thread-safe: the scanner actor owns it.
 final class TokenBurnStore {
     /// 3: usage per UTC minute, sign-in spans, organization bindings (spec §10).
+    /// Shipped builds delete a store of any other version, so this stays 3
+    /// while a change is one they can read past.
     static let schemaVersion = 3
+
+    /// A store another build wrote and this one cannot read. It is left alone:
+    /// logs Claude Code has deleted since can never be counted again.
+    struct UnknownSchema: Error { let version: String? }
 
     struct FileIdentity: Hashable, Sendable {
         let device: Int64
@@ -23,6 +29,7 @@ final class TokenBurnStore {
         var size: Int64
         var mtime: Int64 = 0
         var tail: Int64 = 0
+        var context: String?
         var gone: Bool
     }
 
@@ -39,6 +46,8 @@ final class TokenBurnStore {
         var oversized = 0
         var mtime: Int64 = 0
         var tail: Int64 = 0
+        /// The decoder's, at `checkpoint` (`UsageLineDecoder.context`).
+        var context: String?
     }
 
     struct CommitResult: Equatable, Sendable {
@@ -58,6 +67,8 @@ final class TokenBurnStore {
         var goneFiles = 0
         var malformedLines = 0
         var oversizedLines = 0
+        /// Logs with usage in a form that cannot be counted (`CodexLineDecoder`).
+        var olderLogs = 0
         var replies = 0
         var webSearches = 0
         var tokens = TokenCounts()
@@ -66,19 +77,15 @@ final class TokenBurnStore {
     private let db: SQLiteDatabase
     private let insertFile, selectFile, insertKey, upsertUsage, updateFile, resetFile, markFileGone: SQLiteStatement
 
-    init(url: URL) throws {
+    init(url: URL, busyTimeout: Int32 = 5_000) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Nothing has shipped: a store from another schema is rebuilt.
-        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-            let existing = try SQLiteDatabase(url: url)
-            let version = (try? existing.prepare("SELECT value FROM meta WHERE key = 'schema'").query())?.first?.first?.text
-            existing.close()
-            if version != String(Self.schemaVersion) { try Self.destroy(at: url) }
-        }
-        db = try SQLiteDatabase(url: url)
+        db = try SQLiteDatabase(url: url, busyTimeout: busyTimeout)
+        try Self.checkSchema(of: db)
+        // One transaction: a store has all its tables and its marker, or none.
         try db.execute("""
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS files(
               id INTEGER PRIMARY KEY, device INTEGER NOT NULL, inode INTEGER NOT NULL, birth INTEGER NOT NULL,
@@ -103,7 +110,9 @@ final class TokenBurnStore {
               account TEXT PRIMARY KEY, organization TEXT NOT NULL, verified_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS config_writes(at REAL NOT NULL);
             INSERT OR IGNORE INTO meta(key, value) VALUES('schema', '\(Self.schemaVersion)');
+            COMMIT;
             """)
+        try Self.addContextColumn(to: db)
         insertFile = try db.prepare("INSERT OR IGNORE INTO files(device, inode, birth) VALUES(?, ?, ?)")
         selectFile = try db.prepare("SELECT id FROM files WHERE device = ? AND inode = ? AND birth = ?")
         insertKey = try db.prepare("INSERT OR IGNORE INTO reply_keys(hash, file) VALUES(?, ?)")
@@ -119,7 +128,7 @@ final class TokenBurnStore {
             """)
         updateFile = try db.prepare("""
             UPDATE files SET checkpoint = ?, size = ?, malformed = malformed + ?, oversized = oversized + ?,
-                             mtime = ?, tail = ?, gone = 0
+                             mtime = ?, tail = ?, context = ?, gone = 0
             WHERE id = ?
             """)
         resetFile = try db.prepare("UPDATE files SET checkpoint = 0, malformed = 0, oversized = 0 WHERE id = ?")
@@ -127,6 +136,41 @@ final class TokenBurnStore {
     }
 
     func close() { db.close() }
+
+    /// A new (empty) database, or a whole store of this schema; throws for
+    /// anything else, and when it cannot be read (busy, damaged). A store that
+    /// lost its reply keys would count every log again.
+    private static func checkSchema(of db: SQLiteDatabase) throws {
+        let tables = Set(try db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").query().map(\.[0].text))
+        guard !tables.isEmpty else { return }
+        let version = tables.contains("meta") ? try db.prepare("SELECT value FROM meta WHERE key = 'schema'").query().first?.first?.text : nil
+        guard version == String(schemaVersion), tables.isSuperset(of: ["files", "reply_keys", "usage"]) else {
+            throw UnknownSchema(version: version)
+        }
+    }
+
+    /// `files.context` came after schema 3 shipped. Shipped builds name the
+    /// columns they use, so they read past it.
+    private static func addContextColumn(to db: SQLiteDatabase) throws {
+        try db.execute("BEGIN IMMEDIATE")
+        do {
+            let columns = try db.prepare("PRAGMA table_info(files)").query().map { $0[1].text }
+            if !columns.contains("context") { try db.execute("ALTER TABLE files ADD COLUMN context TEXT") }
+            try db.execute("COMMIT")
+        } catch {
+            try? db.execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// `long_context`: 0 short, 1 long. For a model with a threshold of its own
+    /// (Haiku 5.5), 0 is what builds up to 1.14.0 wrote after checking 200K
+    /// instead, so a short prompt that was checked is 3. Those builds read any
+    /// value but 0 as long.
+    private static func promptSize(_ priceClass: PriceClass) -> Int64 {
+        if priceClass.longContext { return 1 }
+        return ClaudePriceTable.hasOwnThreshold(priceClass.model) && !priceClass.promptSizeUnverified ? 3 : 0
+    }
 
     /// Deletes the database and its journals (spec §5.5 Stop and forget).
     static func destroy(at url: URL) throws {
@@ -138,46 +182,59 @@ final class TokenBurnStore {
 
     @discardableResult
     func commit(_ pass: FilePass) throws -> CommitResult {
-        try db.execute("BEGIN IMMEDIATE")
+        try begin()
         do {
-            let identity: [SQLiteValue] = [.int(pass.identity.device), .int(pass.identity.inode), .int(pass.identity.birth)]
-            try insertFile.run(identity)
-            let fileID = try selectFile.query(identity)[0][0].int
-            if pass.rebuild { try resetFile.run([.int(fileID)]) }
-            struct Bucket: Hashable { let minute: Int64; let priceClass: PriceClass }
-            var buckets: [Bucket: (tokens: TokenCounts, searches: Int, replies: Int)] = [:]
-            var result = CommitResult()
-            for reply in pass.replies {
-                try insertKey.run([.int(reply.key.hash64), .int(fileID)])
-                guard db.changes == 1 else { result.duplicates += 1; continue }
-                result.counted += 1
-                let bucket = Bucket(minute: reply.minute, priceClass: reply.priceClass)
-                buckets[bucket, default: (TokenCounts(), 0, 0)].tokens += reply.tokens
-                buckets[bucket]!.searches += reply.webSearches
-                buckets[bucket]!.replies += 1
-            }
-            for (bucket, sum) in buckets {
-                let c = bucket.priceClass, t = sum.tokens
-                try upsertUsage.run([.int(fileID), .int(bucket.minute), .text(c.model), .text(c.speed), .text(c.geo), .text(c.tier),
-                                     .int(c.longContext ? 1 : 0), .int(Int64(t.input)), .int(Int64(t.output)),
-                                     .int(Int64(t.cacheRead)), .int(Int64(t.cacheWrite5m)), .int(Int64(t.cacheWrite1h)),
-                                     .int(Int64(t.cacheWriteUnsplit)), .int(Int64(sum.searches)), .int(Int64(sum.replies))])
-            }
-            try updateFile.run([.int(pass.checkpoint), .int(pass.size), .int(Int64(pass.malformed)),
-                                .int(Int64(pass.oversized)), .int(pass.mtime), .int(pass.tail), .int(fileID)])
-            try db.execute("COMMIT")
+            let result = try write(pass)
+            try end()
             return result
         } catch {
-            try? db.execute("ROLLBACK")
+            rollBack()
             throw error
         }
     }
 
+    // Several writes as one: `begin`, then `end`, or `rollBack` for none.
+    func begin() throws { try db.execute("BEGIN IMMEDIATE") }
+    func end() throws { try db.execute("COMMIT") }
+    func rollBack() { try? db.execute("ROLLBACK") }
+
+    /// One pass's rows; only after `begin`.
+    func write(_ pass: FilePass) throws -> CommitResult {
+        let identity: [SQLiteValue] = [.int(pass.identity.device), .int(pass.identity.inode), .int(pass.identity.birth)]
+        try insertFile.run(identity)
+        let fileID = try selectFile.query(identity)[0][0].int
+        if pass.rebuild { try resetFile.run([.int(fileID)]) }
+        struct Bucket: Hashable { let minute: Int64; let priceClass: PriceClass }
+        var buckets: [Bucket: (tokens: TokenCounts, searches: Int, replies: Int)] = [:]
+        var result = CommitResult()
+        for reply in pass.replies {
+            try insertKey.run([.int(reply.key.hash64), .int(fileID)])
+            guard db.changes == 1 else { result.duplicates += 1; continue }
+            result.counted += 1
+            let bucket = Bucket(minute: reply.minute, priceClass: reply.priceClass)
+            buckets[bucket, default: (TokenCounts(), 0, 0)].tokens += reply.tokens
+            buckets[bucket]!.searches += reply.webSearches
+            buckets[bucket]!.replies += 1
+        }
+        for (bucket, sum) in buckets {
+            let c = bucket.priceClass, t = sum.tokens
+            try upsertUsage.run([.int(fileID), .int(bucket.minute), .text(c.model), .text(c.speed), .text(c.geo), .text(c.tier),
+                                 .int(Self.promptSize(c)), .int(Int64(t.input)), .int(Int64(t.output)),
+                                 .int(Int64(t.cacheRead)), .int(Int64(t.cacheWrite5m)), .int(Int64(t.cacheWrite1h)),
+                                 .int(Int64(t.cacheWriteUnsplit)), .int(Int64(sum.searches)), .int(Int64(sum.replies))])
+        }
+        try updateFile.run([.int(pass.checkpoint), .int(pass.size), .int(Int64(pass.malformed)),
+                            .int(Int64(pass.oversized)), .int(pass.mtime), .int(pass.tail),
+                            pass.context.map { .text($0) } ?? .null, .int(fileID)])
+        return result
+    }
+
     func fileStates() throws -> [FileIdentity: FileState] {
-        let rows = try db.prepare("SELECT device, inode, birth, checkpoint, size, mtime, tail, gone FROM files").query()
+        let rows = try db.prepare("SELECT device, inode, birth, checkpoint, size, mtime, tail, context, gone FROM files").query()
         return Dictionary(uniqueKeysWithValues: rows.map { row in
             (FileIdentity(device: row[0].int, inode: row[1].int, birth: row[2].int),
-             FileState(checkpoint: row[3].int, size: row[4].int, mtime: row[5].int, tail: row[6].int, gone: row[7].int != 0))
+             FileState(checkpoint: row[3].int, size: row[4].int, mtime: row[5].int, tail: row[6].int, context: Self.optionalText(row[7]),
+                       gone: row[8].int != 0))
         })
     }
 
@@ -217,7 +274,8 @@ final class TokenBurnStore {
 
     private static func usageTotal(_ r: [SQLiteValue], from i: Int) -> UsageTotal {
         UsageTotal(priceClass: PriceClass(model: r[i].text, speed: r[i + 1].text, geo: r[i + 2].text, tier: r[i + 3].text,
-                                          longContext: r[i + 4].int != 0),
+                                          longContext: r[i + 4].int == 1,
+                                          promptSizeUnverified: ![1, 3].contains(r[i + 4].int) && ClaudePriceTable.hasOwnThreshold(r[i].text)),
                    tokens: TokenCounts(input: Int(r[i + 5].int), output: Int(r[i + 6].int), cacheRead: Int(r[i + 7].int),
                                        cacheWrite5m: Int(r[i + 8].int), cacheWrite1h: Int(r[i + 9].int),
                                        cacheWriteUnsplit: Int(r[i + 10].int)),
@@ -347,12 +405,12 @@ final class TokenBurnStore {
     }
 
     func summary() throws -> Summary {
-        let files = try db.prepare("SELECT COUNT(*), SUM(gone), SUM(malformed), SUM(oversized) FROM files").query()[0]
+        let files = try db.prepare("SELECT COUNT(*), SUM(gone), SUM(malformed), SUM(oversized), SUM(gone = 0 AND json_extract(context, '$.older') = 1) FROM files").query()[0]
         let usage = try db.prepare("""
             SELECT SUM(replies), SUM(web_searches), SUM(input), SUM(output), SUM(cache_read), SUM(cache_5m), SUM(cache_1h), SUM(cache_unsplit) FROM usage
             """).query()[0]
         return Summary(files: Int(files[0].int), goneFiles: Int(files[1].int), malformedLines: Int(files[2].int),
-                       oversizedLines: Int(files[3].int), replies: Int(usage[0].int), webSearches: Int(usage[1].int),
+                       oversizedLines: Int(files[3].int), olderLogs: Int(files[4].int), replies: Int(usage[0].int), webSearches: Int(usage[1].int),
                        tokens: TokenCounts(input: Int(usage[2].int), output: Int(usage[3].int), cacheRead: Int(usage[4].int),
                                            cacheWrite5m: Int(usage[5].int), cacheWrite1h: Int(usage[6].int), cacheWriteUnsplit: Int(usage[7].int)))
     }

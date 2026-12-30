@@ -14291,6 +14291,222 @@
         }
       }
     },
+    "codexUsage.consent.keeps" : {
+      "comment" : "Codex usage consent: what is kept.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ration opens these files on your Mac. From each reply it keeps only a hash of its id, its time, its model, its service tier and whether its prompt was long (they set its price), and its token counts."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ration ouvre ces fichiers sur votre Mac. De chaque réponse, il ne garde qu’une empreinte de son identifiant, son heure, son modèle, son niveau de service et si sa requête était longue (ils fixent son prix), ainsi que ses nombres de jetons."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ration відкриває ці файли на вашому Mac. З кожної відповіді він зберігає лише хеш її ідентифікатора, час, модель, рівень обслуговування й те, чи був запит довгим (від них залежить ціна), а також кількість токенів."
+          }
+        }
+      }
+    },
+    "codexUsage.consent.reads" : {
+      "comment" : "Codex usage consent: what is read.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To count the tokens Codex uses and what they would cost at API prices, Ration reads Codex’s session logs in the folder you choose (normally ~/.codex). It opens only the logs in its sessions and archived_sessions folders."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour compter les jetons que Codex utilise et ce qu’ils coûteraient aux prix de l’API, Ration lit les journaux de session de Codex dans le dossier que vous choisissez (en principe ~/.codex). Il n’ouvre que les journaux de ses dossiers sessions et archived_sessions."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб порахувати токени, які використовує Codex, і їхню вартість за цінами API, Ration читає журнали сеансів Codex у вибраній вами теці (зазвичай ~/.codex). Він відкриває лише журнали в її теках sessions і archived_sessions."
+          }
+        }
+      }
+    },
+    "codexUsage.consent.title" : {
+      "comment" : "Codex usage consent sheet title, before any file is opened.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Count Codex’s usage?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compter l’utilisation de Codex ?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рахувати використання Codex?"
+          }
+        }
+      }
+    },
+    "codexUsage.enable.noSessions" : {
+      "comment" : "Codex usage did not turn on: the chosen folder is not Codex’s.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That folder has no Codex sessions. Choose Codex’s own folder, normally ~/.codex."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier ne contient pas de sessions Codex. Choisissez le dossier de Codex, en principe ~/.codex."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цій теці немає сеансів Codex. Виберіть теку самого Codex, зазвичай ~/.codex."
+          }
+        }
+      }
+    },
+    "codexUsage.failed" : {
+      "comment" : "Codex usage: the store did not open.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open or update the Codex usage data."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’ouvrir ou de mettre à jour les données d’utilisation de Codex."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося відкрити або оновити дані про використання Codex."
+          }
+        }
+      }
+    },
+    "codexUsage.feature.summary" : {
+      "comment" : "Settings › Features: under the Codex usage switch.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex’s tokens per model and what they would cost at API list prices, in Statistics. Off by default; reads local logs only after you agree."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les jetons de Codex par modèle et ce qu’ils coûteraient aux prix catalogue de l’API, dans Statistiques. Désactivé par défaut ; ne lit les journaux locaux qu’après votre accord."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Токени Codex за моделями та їхня вартість за прейскурантними цінами API — у «Статистиці». Вимкнено за замовчуванням; читає локальні журнали лише після вашої згоди."
+          }
+        }
+      }
+    },
+    "codexUsage.feature.title" : {
+      "comment" : "Settings › Features: the switch that counts Codex’s usage.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex usage"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisation de Codex"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використання Codex"
+          }
+        }
+      }
+    },
+    "codexUsage.olderLogs" : {
+      "comment" : "Codex usage status. %lld = number of older logs that cannot be counted.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Older Codex sessions not counted, as their logs have no count per reply: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anciennes sessions Codex non comptées, faute de décompte par réponse dans leurs journaux : %lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Старіші сеанси Codex не враховано, бо в їхніх журналах немає підрахунку за відповідями: %lld"
+          }
+        }
+      }
+    },
+    "codexUsage.panel.message" : {
+      "comment" : "Open panel for Codex’s folder.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Codex’s folder (normally ~/.codex)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez le dossier de Codex (en principe ~/.codex)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть теку Codex (зазвичай ~/.codex)."
+          }
+        }
+      }
+    },
     "common.system" : {
       "comment" : "Language picker option that follows the macOS language order instead of forcing one language.",
       "extractionState" : "manual",
@@ -23106,6 +23322,822 @@
         }
       }
     },
+    "statistics.chart.day" : {
+      "comment" : "Statistics chart, spoken: one bar. First %@ = the day, second = what it is (a tool or a model family).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "statistics.chart.title" : {
+      "comment" : "Statistics: title of the chart.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API price per day"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix API par jour"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ціна API за день"
+          }
+        }
+      }
+    },
+    "statistics.column.cacheRead" : {
+      "comment" : "Statistics table: column of tokens read from the prompt cache.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cache read"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture cache"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Читання кешу"
+          }
+        }
+      }
+    },
+    "statistics.column.cacheWrite" : {
+      "comment" : "Statistics table: column of tokens written to the prompt cache.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cache write"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écriture cache"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запис кешу"
+          }
+        }
+      }
+    },
+    "statistics.column.input" : {
+      "comment" : "Statistics table: column of input tokens outside the cache.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entrée"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхідні"
+          }
+        }
+      }
+    },
+    "statistics.column.model" : {
+      "comment" : "Statistics table: column of model names.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modèle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель"
+          }
+        }
+      }
+    },
+    "statistics.column.output" : {
+      "comment" : "Statistics table: column of output tokens.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Output"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sortie"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вихідні"
+          }
+        }
+      }
+    },
+    "statistics.column.price" : {
+      "comment" : "Statistics table: column of what the tokens would have cost at API list prices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API price"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix API"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ціна API"
+          }
+        }
+      }
+    },
+    "statistics.counting" : {
+      "comment" : "Statistics, during a pass. %1$@ = Claude Code or Codex, %2$lld = files done, %3$lld = files in the pass.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: counting… %2$lld of %3$lld files"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ : décompte… %2$lld sur %3$lld fichiers"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: підрахунок… %2$lld з %3$lld файлів"
+          }
+        }
+      }
+    },
+    "statistics.empty" : {
+      "comment" : "Statistics: no use in the chosen period.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No use in this period."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune utilisation sur cette période."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "За цей період використання немає."
+          }
+        }
+      }
+    },
+    "statistics.failed" : {
+      "comment" : "Statistics: the counts could not be opened. %@ = Claude Code or Codex.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ration could not open its counts."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ : Ration n’a pas pu ouvrir ses décomptes."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ration не вдалося відкрити підрахунки."
+          }
+        }
+      }
+    },
+    "statistics.family.other" : {
+      "comment" : "Statistics chart: models of no family Ration knows.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autres"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Інші"
+          }
+        }
+      }
+    },
+    "statistics.filter.all" : {
+      "comment" : "Statistics filter: every tool that is counted.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Усе"
+          }
+        }
+      }
+    },
+    "statistics.filter.label" : {
+      "comment" : "Statistics: spoken name of the filter menu.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показати"
+          }
+        }
+      }
+    },
+    "statistics.footnote.account" : {
+      "comment" : "Statistics, one account chosen: what its figures cover.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For one account Ration counts only the time it can prove Claude Code was signed in to it."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour un compte, Ration ne compte que le temps où il peut prouver que Claude Code y était connecté."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для одного облікового запису Ration рахує лише час, коли може довести, що в Claude Code було виконано вхід саме в нього."
+          }
+        }
+      }
+    },
+    "statistics.footnote.atLeast" : {
+      "comment" : "Statistics: explains the ≥ sign before a price.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "≥ means at least: some tokens have no known exact price."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "≥ signifie au moins : le prix exact de certains jetons n’est pas connu."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "≥ означає «щонайменше»: точна ціна частини токенів невідома."
+          }
+        }
+      }
+    },
+    "statistics.footnote.codexNotSplit" : {
+      "comment" : "Statistics, one Claude account chosen: Codex use is left out.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex use is not split by account, so it is not shown here."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’utilisation de Codex n’est pas répartie par compte, elle n’apparaît donc pas ici."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використання Codex не поділено за обліковими записами, тому тут його не показано."
+          }
+        }
+      }
+    },
+    "statistics.footnote.countedThrough" : {
+      "comment" : "Statistics. %1$@ = Claude Code or Codex, %2$@ = date and time of the last pass.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ counted through %2$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ compté jusqu’au %2$@."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ пораховано до %2$@."
+          }
+        }
+      }
+    },
+    "statistics.footnote.estimate" : {
+      "comment" : "Statistics. %1$@ = Anthropic or OpenAI, %2$@ = the date its prices were read.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimate at %1$@ API list prices of %2$@. Not a bill."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimation aux prix catalogue de l’API %1$@ du %2$@. Pas une facture."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оцінка за прейскурантними цінами API %1$@ на %2$@, а не рахунок."
+          }
+        }
+      }
+    },
+    "statistics.grantLost" : {
+      "comment" : "Statistics: the folder permission no longer works. %@ = Claude Code or Codex.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ration can no longer open the folder."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ : Ration ne peut plus ouvrir le dossier."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ration більше не може відкрити теку."
+          }
+        }
+      }
+    },
+    "statistics.loading" : {
+      "comment" : "Statistics, before the first figures.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading what was counted…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture des décomptes…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Читання підрахунків…"
+          }
+        }
+      }
+    },
+    "statistics.noListPrice" : {
+      "comment" : "Statistics: in place of a price, for a model whose list price this version does not know.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "price unknown"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "prix inconnu"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ціна невідома"
+          }
+        }
+      }
+    },
+    "statistics.off.body" : {
+      "comment" : "Statistics, while nothing is counted.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on counting in Settings › Features. Ration then reads the usage lines of the session logs on this Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez le décompte dans Réglages › Fonctionnalités. Ration lit alors les lignes d’utilisation des journaux de session sur ce Mac."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкніть підрахунок у Параметри › Функції. Тоді Ration читатиме рядки використання в журналах сеансів на цьому Mac."
+          }
+        }
+      }
+    },
+    "statistics.off.title" : {
+      "comment" : "Statistics, while nothing is counted.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing is counted yet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien n’est encore compté"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще нічого не рахується"
+          }
+        }
+      }
+    },
+    "statistics.openFeatures" : {
+      "comment" : "Statistics button: opens Settings on Features.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Features settings"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir les réglages Fonctionnalités"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити параметри функцій"
+          }
+        }
+      }
+    },
+    "statistics.period.cycle" : {
+      "comment" : "Statistics period, short: the account’s billing cycle.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cycle"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cycle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цикл"
+          }
+        }
+      }
+    },
+    "statistics.period.label" : {
+      "comment" : "Statistics: spoken name of the period control.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Period"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Période"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Період"
+          }
+        }
+      }
+    },
+    "statistics.period.last30Days" : {
+      "comment" : "Statistics period, short.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 days"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 jours"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 днів"
+          }
+        }
+      }
+    },
+    "statistics.period.last7Days" : {
+      "comment" : "Statistics period, short.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 days"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 jours"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 днів"
+          }
+        }
+      }
+    },
+    "statistics.period.thisMonth" : {
+      "comment" : "Statistics period, short.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This month"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce mois-ci"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей місяць"
+          }
+        }
+      }
+    },
+    "statistics.row.spoken" : {
+      "comment" : "Statistics table, spoken: one row. %1$@ = model, %2$@ input, %3$@ cache write, %4$@ cache read, %5$@ output tokens, %6$@ = price.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: input %2$@, cache write %3$@, cache read %4$@, output %5$@, API price %6$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ : entrée %2$@, écriture cache %3$@, lecture cache %4$@, sortie %5$@, prix API %6$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: вхідні %2$@, запис кешу %3$@, читання кешу %4$@, вихідні %5$@, ціна API %6$@"
+          }
+        }
+      }
+    },
+    "statistics.title" : {
+      "comment" : "The Statistics window and the popover button that opens it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistics"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistiques"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Статистика"
+          }
+        }
+      }
+    },
+    "statistics.total" : {
+      "comment" : "Statistics: the total of the period.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Total"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Total"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разом"
+          }
+        }
+      }
+    },
+    "statistics.unreadable" : {
+      "comment" : "Statistics: the last pass skipped logs. %1$@ = Claude Code or Codex, %2$lld = how many files or folders.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: some use may be missing. Log files Ration could not read: %2$lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ : une partie de l’utilisation peut manquer. Journaux que Ration n’a pas pu lire : %2$lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: частини використання може бракувати. Журнали, які Ration не зміг прочитати: %2$lld"
+          }
+        }
+      }
+    },
     "switchAdvice.drop.spokenSuffix" : {
       "comment" : "VoiceOver: appended to a drop row that has switch advice. %@ = the account to switch to. Starts with a comma.",
       "extractionState" : "manual",
@@ -24133,19 +25165,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Could not open the plan value data."
+            "value" : "Could not open or update the plan value data."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible d’ouvrir les données de la valeur du forfait."
+            "value" : "Impossible d’ouvrir ou de mettre à jour les données de la valeur du forfait."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не вдалося відкрити дані вартості плану."
+            "value" : "Не вдалося відкрити або оновити дані вартості плану."
           }
         }
       }
@@ -24541,19 +25573,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "At least: %@ of the tokens come from logs that don’t record the speed and are priced at the standard rate."
+            "value" : "At least: the exact price of %@ of the tokens isn’t known. They are counted at the lowest rate they can have had, or not at all."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Au moins : %@ des jetons viennent de journaux sans vitesse, comptés au tarif standard."
+            "value" : "Au moins : le prix exact de %@ des jetons n’est pas connu. Ils sont comptés au tarif le plus bas possible, ou pas du tout."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Щонайменше: %@ токенів — із журналів без швидкості, їх пораховано за стандартною ціною."
+            "value" : "Щонайменше: точна ціна %@ токенів невідома. Їх пораховано за найнижчою можливою ціною або не пораховано взагалі."
           }
         }
       }

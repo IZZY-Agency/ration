@@ -93,6 +93,11 @@ shows, from your own signed-in session, on your Mac.
   total for all your Claude accounts over the last 30 days, each account's
   share since Ration started tracking (the logs don't say which account did
   the work), a breakdown by model and tokens, and daily bars in History.
+- **Statistics** (needs Claude plan value or Codex usage turned on). A window
+  with the tokens each model used, in and out, and what they would cost at the
+  vendor's API list prices: a bar per day, and a row per model with input,
+  cache writes, cache reads, output and price. Codex usage has its own switch
+  in Settings › Features and is not split by account.
 - **Keep awake.** Keep awake (off until you turn it on) holds the Mac from
   idle sleep while an account is in use, so an agent run does not end in a
   sleeping Mac; it applies on the power adapter, the display still sleeps, and
@@ -104,8 +109,8 @@ shows, from your own signed-in session, on your Mac.
   blue while the Mac is being kept awake.
 - **Feature switches.** Switch suggestions, Claude warm-up, in-use detection
   and keep awake can each be turned off in Settings, and credits, resets and
-  token burn can be shown or hidden per provider; Claude plan value and keep
-  awake start off.
+  token burn can be shown or hidden per provider; Claude plan value, Codex usage
+  and keep awake start off.
 - **English, French and Ukrainian.** Follows your macOS language, or pick one
   in Settings → General → Language.
 - **Light or dark.** Follows macOS, or pick Light or Dark in Settings. Every
@@ -157,6 +162,12 @@ search counts; from the sign-in, which Claude account and organization it was,
 whether it was a subscription or an API key, and when it was read or switched.
 It never keeps prompts, replies, code, keys or file and project names. Stop and
 forget deletes everything it counted and the folder permission.
+
+Codex usage works the same way, with its own switch and its own consent. You
+choose Codex's folder; Ration opens only the session logs in its `sessions` and
+`archived_sessions` folders. From each reply it keeps a hash of its id, its
+time, model, what sets its price, and its token counts, in a store of its own.
+Turning it off deletes them and the folder permission.
 
 Keep awake asks macOS, through the app's own process, to hold off idle sleep
 (the same request `caffeinate -i` makes); the eye button's hold also keeps
@@ -210,4 +221,6 @@ the changelog.
 
 [MIT](LICENSE). The bundled typefaces Space Grotesk and Space Mono are licensed
 under the SIL Open Font License 1.1; their license texts ship next to the font
-files in `Ration/Resources/Fonts/`.
+files in `Ration/Resources/Fonts/`. The bundled decoder from
+[Zstandard](https://github.com/facebook/zstd), which reads Codex's compressed
+logs, is under the BSD license in `Ration/ThirdParty/zstd/`.

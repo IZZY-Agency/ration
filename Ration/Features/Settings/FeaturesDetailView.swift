@@ -8,6 +8,8 @@ struct FeaturesDetailView: View {
     var onSetProviderShow: (ProviderShowItem, Provider, Bool) -> Void = { _, _, _ in }
     /// "Claude plan value"; nil (snapshots, tests) hides its row.
     var tokenBurn: TokenBurnModel? = nil
+    /// "Codex usage"; nil hides its row.
+    var codexUsage: CodexUsageModel? = nil
 
     var body: some View {
         Form {
@@ -27,6 +29,9 @@ struct FeaturesDetailView: View {
                 }
                 if let tokenBurn {
                     TokenBurnFeatureRow(model: tokenBurn)
+                }
+                if let codexUsage {
+                    CodexUsageFeatureRow(model: codexUsage)
                 }
                 ProviderShowGrid(settings: settings, onSet: onSetProviderShow)
             }

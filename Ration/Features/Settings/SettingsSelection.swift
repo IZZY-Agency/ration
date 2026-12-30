@@ -72,18 +72,24 @@ final class SettingsSelectionRequest: ObservableObject {
     }
 
     @Published private(set) var latest: Request?
+    private var lastSerial = 0
 
     /// `initial` nil → nothing requested, and the window opens on its default
     /// pane (General).
     init(initial: SettingsSelection? = nil) {
         if let initial {
-            latest = Request(serial: 1, selection: initial)
+            request(initial)
         }
     }
 
     func request(_ selection: SettingsSelection) {
-        let serial: Int = (latest?.serial ?? 0) + 1
-        latest = Request(serial: serial, selection: selection)
+        lastSerial += 1
+        latest = Request(serial: lastSerial, selection: selection)
+    }
+
+    /// Applied: a window opened later does not follow it again.
+    func consume(_ serial: Int) {
+        if latest?.serial == serial { latest = nil }
     }
 
     /// What the window should select for `request`, or nil when there is

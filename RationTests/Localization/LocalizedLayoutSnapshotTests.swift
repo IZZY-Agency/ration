@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import Vision
 import XCTest
@@ -797,7 +798,11 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
     /// may read the spacing, punctuation and accents of tracked uppercase
     /// text differently.
     private static func letters(_ text: String) -> String {
-        let folded: String = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).uppercased()
+        var folded: String = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).uppercased()
+        // Text recognition reads some Cyrillic letters as their Latin twins.
+        for (cyrillic, latin) in zip("АВЕІКМНОРСТХ", "ABEIKMHOPCTX") {
+            folded = folded.replacingOccurrences(of: String(cyrillic), with: String(latin))
+        }
         return String(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
@@ -1664,6 +1669,62 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
         await model.stop()
     }
 
+    /// The Statistics window: every tool, one tool, one account, the hovered
+    /// day's card, and the states without figures. Layout only: synthetic rows.
+    func testStatistics() async throws {
+        let dir = try directory
+        let now = self.now
+        let work = StatisticsAccount(id: UUID(), label: "Work", renewalDay: 12)
+        func rows(_ source: UsageSource, _ models: [(String, Int)], account: UUID?) -> [StatisticsRow] {
+            (0..<30).flatMap { day in
+                models.enumerated().map { index, model in
+                    let scale = model.1 * ((day * 7 + index * 3) % 9 + 1)
+                    return StatisticsRow(
+                        minute: Int64(now.timeIntervalSince1970 / 60) - Int64(day) * 1_440 - 1, source: source,
+                        account: day < 12 ? account : nil,
+                        total: .init(priceClass: PriceClass(model: model.0, speed: "standard", geo: "global", tier: "standard", longContext: false),
+                                     tokens: TokenCounts(input: scale * 40, output: scale * 90_000, cacheRead: scale * 21_000_000,
+                                                         cacheWrite5m: scale * 60_000, cacheWrite1h: scale * 250_000),
+                                     webSearches: 0, replies: 40))
+                }
+            }
+        }
+        let claude = FakeStatisticsSource(.claudeCode), codex = FakeStatisticsSource(.codex)
+        claude.rows = rows(.claudeCode, [("claude-opus-5-5", 14), ("claude-fable-5-2", 4), ("claude-opus-5-6", 3), ("claude-sonnet-5-6", 2),
+                                         ("claude-haiku-5-5", 9), ("claude-future-9", 1)], account: work.id)
+        codex.rows = rows(.codex, [("gpt-6-astra", 2), ("gpt-6.2-sol", 5), ("gpt-6.1-terra", 1)], account: nil)
+        claude.countedThrough = now
+        codex.countedThrough = now
+        func model(_ filter: StatisticsFilter, _ period: TokenBurnPeriod.Choice = .last30Days) -> StatisticsModel {
+            let model = StatisticsModel(sources: [claude, codex], accounts: Just([work]).eraseToAnyPublisher(), now: { now })
+            model.setFilter(filter)
+            model.setPeriod(period)
+            return model
+        }
+        func view(_ model: StatisticsModel) -> some View { StatisticsView(model: model, onOpenFeatures: {}) }
+        for (scheme, suffix) in Self.schemes {
+            try write(await renderHosted(view(model(.all)), width: 720, height: 780, scheme, settle: 0.8), dir, "statistics-all-\(suffix).png")
+            let hovered = Calendar.current.startOfDay(for: now.addingTimeInterval(-6 * 86_400))
+            try write(await renderHosted(StatisticsView(model: model(.source(.claudeCode)), onOpenFeatures: {}, hoveredDay: hovered),
+                                         width: 680, height: 480, scheme, settle: 0.8), dir, "statistics-hover-\(suffix).png")
+            try write(await renderHosted(view(model(.source(.claudeCode))), width: 680, height: 780, scheme, settle: 0.8), dir, "statistics-claude-\(suffix).png")
+            try write(await renderHosted(view(model(.account(work.id), .billingCycle)), width: 680, height: 780, scheme, settle: 0.8),
+                      dir, "statistics-account-\(suffix).png")
+            let shown = UsageStatistics.compute(rows: claude.rows, filter: .source(.claudeCode), choice: .last7Days, renewalDay: nil,
+                                                now: now, calendar: .current)
+            try write(render(StatisticsDayCard(day: shown.days[5], series: shown.series).padding(12).background(Theme.ink), scheme),
+                      dir, "statistics-day-\(suffix).png")
+            claude.phase = .counting(done: 41, total: 9_876)
+            codex.phase = .grantLost
+            try write(await renderHosted(view(model(.all)), width: 680, height: 480, scheme, settle: 0.8), dir, "statistics-notices-\(suffix).png")
+            claude.phase = .off
+            codex.phase = .off
+            try write(await renderHosted(view(model(.all)), width: 680, height: 480, scheme), dir, "statistics-off-\(suffix).png")
+            claude.phase = .ready
+            codex.phase = .ready
+        }
+    }
+
     /// Usage credits: the card line (switch off; part of the balance
     /// expiring) and the account's Settings section.
     func testUsageCredits() async throws {
@@ -1818,15 +1879,40 @@ final class LocalizedLayoutSnapshotTests: XCTestCase {
             folderAccess: FakeFolderAccess(),
             settings: JSONFileStore(fileURL: base.appending(path: "token-burn.json"), defaultValue: TokenBurnSettings()),
             databaseURL: base.appending(path: "token-burn.sqlite"),
-            readSignIn: { nil }, scanInterval: .infinity, readingInterval: .infinity), now: { [now] in now })
+            readSignIn: { (SignInIdentity(accountUUID: "acc-W", organizationUUID: "org-W", billingType: "stripe_subscription"), nil) }, scanInterval: .infinity, readingInterval: .infinity), now: { [now] in now })
         _ = await model.enable(folder: projects)
         await model.scanNow()
         XCTAssertEqual(model.summary?.malformedLines, 1)
         let row = Form { Section { TokenBurnFeatureRow(model: model) } }.formStyle(.grouped)
-        let consent = TokenBurnConsentSheet(onDone: { _ in }).background(Color(nsColor: .windowBackgroundColor))
+        let consent = TokenBurnConsentSheet(consent: .claudeCode, onDone: { _ in }).background(Color(nsColor: .windowBackgroundColor))
         for (scheme, suffix) in Self.schemes {
             try write(await renderHosted(row, width: 520, height: 240, scheme), dir, "settings-plan-value-\(suffix).png")
             try write(await renderHosted(consent, width: 480, height: 640, scheme), dir, "settings-plan-value-consent-\(suffix).png")
+        }
+        await model.stop()
+    }
+
+    /// Codex usage: its consent sheet, and its Settings row after a real pass.
+    func testCodexUsage() async throws {
+        let dir = try directory
+        let base = FileManager.default.temporaryDirectory.appending(path: "codex-usage-l10n-\(UUID())", directoryHint: .isDirectory)
+        let folder = base.appending(path: ".codex", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder.appending(path: "sessions"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try Data(([CodexUsageFixtures.turn(), CodexUsageFixtures.usage(id: "1")].joined(separator: "\n") + "\n").utf8)
+            .write(to: folder.appending(path: "sessions/rollout-a.jsonl"))
+        let model = CodexUsageModel(dependencies: .init(
+            folderAccess: FakeFolderAccess(),
+            settings: JSONFileStore(fileURL: base.appending(path: "codex-usage.json"), defaultValue: TokenBurnSettings()),
+            databaseURL: base.appending(path: "codex-usage.sqlite"), scanInterval: .infinity), now: { [now] in now })
+        _ = await model.enable(folder: folder)
+        await model.scanNow()
+        XCTAssertEqual(model.summary?.replies, 1)
+        let row = Form { Section { CodexUsageFeatureRow(model: model) } }.formStyle(.grouped)
+        let consent = TokenBurnConsentSheet(consent: .codex, onDone: { _ in }).background(Color(nsColor: .windowBackgroundColor))
+        for (scheme, suffix) in Self.schemes {
+            try write(await renderHosted(row, width: 520, height: 240, scheme), dir, "settings-codex-usage-\(suffix).png")
+            try write(await renderHosted(consent, width: 480, height: 640, scheme), dir, "settings-codex-usage-consent-\(suffix).png")
         }
         await model.stop()
     }
