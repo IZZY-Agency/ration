@@ -11,15 +11,19 @@ struct ChatGPTProviderAdapter: ProviderAdapter {
     private let client: WebUsageClient
     private let now: @MainActor () -> Date
     private let prepareWebView: PrepareWebView
+    private let pages: ProviderPages
 
     init(
         client: WebUsageClient = WebUsageClient(),
         now: @escaping @MainActor () -> Date = { .now },
-        prepareWebView: @escaping PrepareWebView = ChatGPTWebViewPreparation.prepare
+        prepareWebView: PrepareWebView? = nil,
+        pages: ProviderPages? = nil
     ) {
         self.client = client
         self.now = now
-        self.prepareWebView = prepareWebView
+        self.prepareWebView = prepareWebView ?? ChatGPTWebViewPreparation.prepare
+        self.pages = pages ?? prepareWebView.map(ProviderPages.websiteOnly)
+            ?? ProviderPages(website: ChatGPTWebViewPreparation.prepare, standIn: ChatGPTUsagePage.standIn, isReady: ChatGPTUsagePage.isReady)
     }
 
     func verifySession(in webView: WKWebView) async throws {
@@ -31,8 +35,8 @@ struct ChatGPTProviderAdapter: ProviderAdapter {
         accountID: UUID,
         in webView: WKWebView
     ) async throws -> UsageSnapshot {
-        try await prepareWebView(webView)
-        let read = try await usageRead(in: webView)
+        let read = try await pages.read(for: accountID, in: webView) { try await usageRead(in: webView) }
+        if read.resetCreditsWereChallenged { pages.partWasChallenged(for: accountID) }
         let fetchedAt = now()
         return UsageSnapshot(
             accountID: accountID,
@@ -70,9 +74,10 @@ struct ChatGPTProviderAdapter: ProviderAdapter {
         payload: ChatGPTUsagePayload,
         resetCredits: WebResponseEnvelope?,
         identity: ChatGPTIdentity?,
-        unreadable: Set<UsageWindowKind>
+        unreadable: Set<UsageWindowKind>,
+        resetCreditsWereChallenged: Bool
     ) {
-        let (body, resetCredits, identity) = try await fetchResult(in: webView)
+        let (body, result) = try await fetchResult(in: webView)
         let payload: ChatGPTUsagePayload = try await decode(body)
         var unreadable: Set<UsageWindowKind> = []
         let primary = try usageWindow(
@@ -97,21 +102,21 @@ struct ChatGPTProviderAdapter: ProviderAdapter {
         guard fiveHour != nil || weekly != nil else {
             throw ProviderError.integrationChanged
         }
-        return (fiveHour, weekly, payload, resetCredits, identity, unreadable)
+        return (fiveHour, weekly, payload, result.resetCredits, result.identity, unreadable, result.resetCreditsWereChallenged)
     }
 
     private func fetchResult(
         in webView: WKWebView
-    ) async throws -> (body: String, resetCredits: WebResponseEnvelope?, identity: ChatGPTIdentity?) {
+    ) async throws -> (body: String, result: ChatGPTFetchResult) {
         do {
             let result = try await client.fetchChatGPT(in: webView)
             let body = try ProviderResponseValidator.body(from: result.usage, now: now())
-            return (body, result.resetCredits, result.identity)
+            return (body, result)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as ProviderError {
             throw error
-        } catch let error as WebUsageClientError where error == .timedOut {
+        } catch let error as WebUsageClientError where error == .timedOut || error == .challenged {
             // Pass the timeout through untouched — AccountSessionManager
             // recycles the web view on it; the refresh coordinator's generic
             // catch maps it to .transport afterwards.
@@ -323,6 +328,8 @@ private struct ChatGPTUsageWindowPayload: Decodable, Sendable {
 }
 
 enum ChatGPTUsagePage {
+    static let standIn = ProviderStandInPage.url(at: "https://chatgpt.com/")
+
     private static let exactHost = "chatgpt.com"
 
     /// Origin-based, mirroring `ClaudeUsagePage`. The old gate pinned the
@@ -351,19 +358,22 @@ private enum ChatGPTWebViewPreparation {
     )!
 
     static func prepare(_ webView: WKWebView) async throws {
-        if ChatGPTUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
+        // The stand-in is no website, whatever its address says.
+        let isStandIn = ProviderStandInPage.isShown(in: webView)
+        if !isStandIn, ChatGPTUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
             return
         }
 
-        if !ChatGPTUsagePage.isChatGPTOrigin(webView.url) {
+        if isStandIn || !ChatGPTUsagePage.isChatGPTOrigin(webView.url) {
             webView.load(URLRequest(url: usageURL))
         }
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(30))
+        var arrival = WebsiteArrival()
         while clock.now < deadline {
             try Task.checkCancellation()
-            if ChatGPTUsagePage.isReady(
+            if try arrival.hasLeftStandIn(webView), ChatGPTUsagePage.isReady(
                 url: webView.url,
                 isLoading: webView.isLoading
             ) {

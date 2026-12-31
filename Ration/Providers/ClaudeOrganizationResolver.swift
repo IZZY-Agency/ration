@@ -104,9 +104,13 @@ final class ClaudeOrganizationResolver {
     /// that started it sees `CancellationError` / `.timedOut` (so its own web
     /// view is the one recycled); joiners read a failure as nil. Every other
     /// failure reads as nil.
+    ///
+    /// `isPageFault`: whether a failure is the page's doing. Such a read was
+    /// not an attempt.
     func refreshPlanDetection(
         organizationID: String,
-        in webView: WKWebView
+        in webView: WKWebView,
+        isPageFault: @escaping @MainActor (any Error) -> Bool = { _ in false }
     ) async throws -> PlanDetection? {
         if let running = planInFlight[organizationID] {
             planJoinsForTesting += 1
@@ -119,7 +123,10 @@ final class ClaudeOrganizationResolver {
         }
         planAttemptAt[organizationID] = moment
         let task = Task { @MainActor [self] () throws -> PlanDetection? in
-            try await readPlan(organizationID: organizationID, at: moment, in: webView)
+            try await readPlan(organizationID: organizationID, at: moment, in: webView) { error in
+                guard isPageFault(error), self.planAttemptAt[organizationID] == moment else { return }
+                self.planAttemptAt[organizationID] = nil
+            }
         }
         planInFlight[organizationID] = task
         defer { planInFlight[organizationID] = nil }
@@ -143,7 +150,8 @@ final class ClaudeOrganizationResolver {
     private func readPlan(
         organizationID: String,
         at moment: Date,
-        in webView: WKWebView
+        in webView: WKWebView,
+        unread: @MainActor (any Error) -> Void
     ) async throws -> PlanDetection? {
         try Task.checkCancellation()
         let envelope: WebResponseEnvelope
@@ -158,8 +166,10 @@ final class ClaudeOrganizationResolver {
         } catch let error as WebUsageClientError where error == .timedOut {
             // The recycle contract: the caller's session manager tears the
             // wedged view down on this.
+            unread(error)
             throw error
         } catch {
+            unread(error)
             return nil
         }
         // The bridge call itself can't be interrupted; its result can.

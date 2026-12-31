@@ -18,6 +18,8 @@ actor TokenBurnScanner {
         var pendingBytes: Int64 = 0
         var bytesRead: Int64 = 0
         var stoppedEarly = false
+        /// The minutes counted from the one `scan` was asked for on.
+        var recentMinutes: Set<Int64> = []
     }
 
     private let store: TokenBurnStore
@@ -106,6 +108,7 @@ actor TokenBurnScanner {
             let result = try store.write(pass)
             written.counted += result.counted
             written.duplicates += result.duplicates
+            written.minutes.formUnion(result.minutes)
             writtenMalformed += pass.malformed
         }
 
@@ -129,7 +132,7 @@ actor TokenBurnScanner {
     /// Ends the pass after that many commits (a file, or a batch inside one),
     /// as a kill would (tests and `TokenBurnCorpusProbe`). `progress` gets
     /// (files done, files in this pass): (0, M) first, then once per file.
-    func scan(_ root: LogFolder, stopAfterCommits: Int? = nil,
+    func scan(_ root: LogFolder, stopAfterCommits: Int? = nil, recentFrom: Int64 = .max,
               progress: (@Sendable (Int, Int) -> Void)? = nil) throws -> Report {
         var report = Report()
         let known = try store.fileStates()
@@ -202,6 +205,7 @@ actor TokenBurnScanner {
                 func add(_ result: TokenBurnStore.CommitResult, malformed: Int) {
                     report.repliesCounted += result.counted
                     report.duplicatesIgnored += result.duplicates
+                    report.recentMinutes.formUnion(result.minutes.filter { $0 >= recentFrom })
                     report.malformedLines += malformed
                 }
                 func committed() throws {

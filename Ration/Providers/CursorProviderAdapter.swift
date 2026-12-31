@@ -20,19 +20,23 @@ struct CursorProviderAdapter: ProviderAdapter {
     private let client: WebUsageClient
     private let now: @MainActor () -> Date
     private let prepareWebView: PrepareWebView
+    private let pages: ProviderPages
     private let pageState: PageState
     private let sleep: Sleep
 
     init(
         client: WebUsageClient = WebUsageClient(),
         now: @escaping @MainActor () -> Date = { .now },
-        prepareWebView: @escaping PrepareWebView = CursorWebViewPreparation.prepare,
+        prepareWebView: PrepareWebView? = nil,
         pageState: @escaping PageState = CursorPageState.live,
-        sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+        pages: ProviderPages? = nil
     ) {
         self.client = client
         self.now = now
-        self.prepareWebView = prepareWebView
+        self.prepareWebView = prepareWebView ?? CursorWebViewPreparation.prepare
+        self.pages = pages ?? prepareWebView.map(ProviderPages.websiteOnly)
+            ?? ProviderPages(website: CursorWebViewPreparation.prepare, standIn: CursorUsagePage.standIn, isReady: CursorUsagePage.isReady)
         self.pageState = pageState
         self.sleep = sleep
     }
@@ -46,8 +50,7 @@ struct CursorProviderAdapter: ProviderAdapter {
         accountID: UUID,
         in webView: WKWebView
     ) async throws -> UsageSnapshot {
-        try await prepareWebView(webView)
-        let spend = try await cursorSpend(in: webView)
+        let spend = try await pages.read(for: accountID, in: webView) { try await cursorSpend(in: webView) }
 
         return UsageSnapshot(
             accountID: accountID,
@@ -75,15 +78,29 @@ struct CursorProviderAdapter: ProviderAdapter {
         guard CursorUsagePage.isReady(url: state.url, isLoading: state.isLoading) else {
             throw ProviderError.transport
         }
-        let body = try await responseBody(in: webView) {
-            try await client.fetchCursorHistory(
-                months: request.months,
-                currentPeriodStart: request.currentPeriodStart,
-                mayDispatch: mayDispatch,
-                in: webView
-            )
+        let began = pages.page(in: webView), loads = pages.loadCount(in: webView)
+        do {
+            let body = try await responseBody(in: webView) {
+                try await client.fetchCursorHistory(
+                    months: request.months,
+                    currentPeriodStart: request.currentPeriodStart,
+                    mayDispatch: mayDispatch,
+                    in: webView
+                )
+            }
+            return try await Self.parseHistory(body, request: request, now: now())
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as WebUsageClientError where error == .timedOut {
+            // Through untouched: the view is recycled on it.
+            _ = pages.isPageFault(error, began: began, in: webView)
+            throw error
+        } catch where pages.loadCount(in: webView) != loads || pages.isPageFault(error, began: began, in: webView) {
+            // A poll put another page in the read's place, or the stand-in was
+            // refused: then the next poll visits the website, and the day's
+            // read follows it there.
+            throw CursorHistoryReadVetoed()
         }
-        return try await Self.parseHistory(body, request: request, now: now())
     }
 
     private func cursorSpend(in webView: WKWebView) async throws -> CursorSpend {
@@ -102,9 +119,11 @@ struct CursorProviderAdapter: ProviderAdapter {
             return try ProviderResponseValidator.body(from: envelope, now: now())
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as CursorHistoryReadVetoed {
+            throw error
         } catch let error as ProviderError {
             throw error
-        } catch let error as WebUsageClientError where error == .timedOut {
+        } catch let error as WebUsageClientError where error == .timedOut || error == .challenged {
             // Pass the timeout through untouched — AccountSessionManager
             // recycles the web view on it; the refresh coordinator's generic
             // catch maps it to .transport afterwards.
@@ -309,6 +328,9 @@ struct CursorPageState: Equatable, Sendable {
 }
 
 enum CursorUsagePage {
+    /// At the dashboard's address, where the past cycles are read too.
+    static let standIn = ProviderStandInPage.url(at: "https://cursor.com/dashboard")
+
     private static let exactHost = "cursor.com"
     private static let exactPath = "/dashboard"
 
@@ -341,7 +363,8 @@ private enum CursorWebViewPreparation {
     )!
 
     static func prepare(_ webView: WKWebView) async throws {
-        if CursorUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
+        // The stand-in is no website, whatever its address says.
+        if !ProviderStandInPage.isShown(in: webView), CursorUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
             return
         }
 
@@ -349,9 +372,10 @@ private enum CursorWebViewPreparation {
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(30))
+        var arrival = WebsiteArrival()
         while clock.now < deadline {
             try Task.checkCancellation()
-            if CursorUsagePage.isReady(
+            if try arrival.hasLeftStandIn(webView), CursorUsagePage.isReady(
                 url: webView.url,
                 isLoading: webView.isLoading
             ) {

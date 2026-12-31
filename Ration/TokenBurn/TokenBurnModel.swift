@@ -101,6 +101,33 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     /// Figures are computed one at a time, so the last one queued (with the
     /// latest period) is the one left showing.
     private let publisher = SerializedMutationQueue()
+    /// Something the figures depend on changed since they were last computed:
+    /// a month of minutes is not worked through every minute for nothing.
+    /// Set when the change is asked for and again when the store holds it, so a
+    /// computation that ran in between is not taken for the last word.
+    private var figuresAreStale = false
+    private var figuresBasis: FiguresBasis?
+    private var lastSignIn: (identity: SignInIdentity, fetchedAt: Date?)?
+    /// What the store holds of the accounts' organizations, as far as it was
+    /// written: a write that failed is made again, and changes the figures then.
+    private var boundOrganizations: [UUID: String] = [:]
+    /// Counted minutes that were not over when they were read (a reply may
+    /// even be dated ahead of a corrected clock). Whose each was can be proven
+    /// by the first reading after its end.
+    private var unprovenMinutes: Set<Int64> = []
+
+    /// What the figures depend on besides the store: the period moves with the
+    /// clock, so they are computed at least once an hour and on a new day.
+    private struct FiguresBasis: Equatable {
+        let links: [String: UUID]
+        let hour: Date?
+        let day: Date
+        let timeZone: TimeZone
+    }
+    private func basis(at date: Date, _ calendar: Calendar) -> FiguresBasis {
+        FiguresBasis(links: linksProvider(), hour: calendar.dateInterval(of: .hour, for: date)?.start,
+                            day: calendar.startOfDay(for: date), timeZone: calendar.timeZone)
+    }
     /// The switcher's writes before the store is open (launch recovery runs
     /// before token burn starts).
     private var pendingWrites: [Date] = []
@@ -333,6 +360,10 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         try? await recorder.run {}
         await scanner?.close()
         scanner = nil
+        lastSignIn = nil
+        figuresBasis = nil
+        unprovenMinutes = []
+        boundOrganizations = [:]
     }
 
     private func forgetBody() async -> Bool {
@@ -391,7 +422,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     func tick() async {
         if let lastScan, now().timeIntervalSince(lastScan) < deps.scanInterval {
             await reading()
-            await publishAfterRecording()
+            await publishIfChanged()
         } else {
             await scanNow()
         }
@@ -413,6 +444,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
 
     private func startLoop() {
         loop?.cancel()
+        figuresAreStale = true
         let interval = deps.readingInterval
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -441,9 +473,23 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         let task = Task { @MainActor [weak self] () -> Bool in
             let signIn = await Task.detached(priority: .userInitiated) { reader() }.value
             guard let self, generation == self.generation else { return false }
+            if signIn?.identity != lastSignIn?.identity || signIn?.fetchedAt != lastSignIn?.fetchedAt { figuresAreStale = true }
+            lastSignIn = signIn
+            let over = unprovenMinutes.filter { at >= Date(timeIntervalSince1970: Double($0 + 1) * 60) }
+            if !over.isEmpty {
+                unprovenMinutes.subtract(over)
+                figuresAreStale = true
+            }
+            let changes = figuresAreStale
             recorder.enqueue { [weak self] in
                 guard generation == self?.generation else { return }
-                try? await scanner.observe(signIn?.identity, fetchedAt: signIn?.fetchedAt, at: at)
+                do {
+                    try await scanner.observe(signIn?.identity, fetchedAt: signIn?.fetchedAt, at: at)
+                    if changes { self?.figuresAreStale = true }
+                } catch {
+                    // The next reading is new again.
+                    self?.lastSignIn = nil
+                }
             }
             return true
         }
@@ -451,6 +497,12 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         let recorded = await task.value
         readingsInFlight[id] = nil
         return recorded
+    }
+
+    private func publishIfChanged() async {
+        // What is still being recorded says so only once the store holds it.
+        try? await recorder.run {}
+        if figuresAreStale || basis(at: now(), .current) != figuresBasis { await publishAfterRecording() }
     }
 
     private func publishAfterRecording() async {
@@ -470,10 +522,15 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         guard await reading() else { return }
         let clock = ContinuousClock.now
         do {
-            let report = try await scanner.scan(root, progress: { [weak self] done, total in
+            let report = try await scanner.scan(root, recentFrom: Self.minute(of: started), progress: { [weak self] done, total in
                 Task { @MainActor [weak self] in self?.progress(done: done, total: total, generation: generation) }
             })
             guard generation == self.generation else { return }
+            // Batches of a file that then failed are counted too.
+            if report.filesRead > 0 || report.repliesCounted > 0 { figuresAreStale = true }
+            unprovenMinutes.formUnion(report.recentMinutes)
+            // Logs gone or unreadable show in the summary.
+            if report.filesSeen != lastReport?.filesSeen || report.filesUnreadable != lastReport?.filesUnreadable { figuresAreStale = true }
             lastReport = report
             lastScan = started
             countedThrough = started
@@ -489,17 +546,25 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         } catch is LogFolder.Replaced {
             guard generation == self.generation else { return }
             phase = .grantLost
+            figuresAreStale = true
         } catch {
             guard generation == self.generation else { return }
             // What was counted stays shown; the next pass tries again.
             phase = .failed
+            figuresAreStale = true
+            // Files committed before it failed may hold this minute.
+            unprovenMinutes.insert(Self.minute(of: now()))
             Self.log.error("pass failed")
         }
-        await publishAfterRecording()
+        await publishIfChanged()
     }
 
+    private static func minute(of date: Date) -> Int64 { Int64((date.timeIntervalSince1970 / 60).rounded(.down)) }
+
+    /// Only a first count is worth showing: later passes read a file or two,
+    /// and each step would redraw whatever shows the phase.
     private func progress(done: Int, total: Int, generation: Int) {
-        guard generation == self.generation, phase != .off, phase != .grantLost, done < total else { return }
+        guard generation == self.generation, countedThrough == nil, phase != .off, phase != .grantLost, done < total else { return }
         phase = .counting(done: done, total: total)
     }
 
@@ -518,6 +583,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     func claudeCodeDidWrite(at date: Date?) async {
         writesUnderWay = max(0, writesUnderWay - 1)
         guard let date else { return }
+        figuresAreStale = true
         guard let scanner else {
             pendingWrites.append(date)
             return
@@ -526,6 +592,7 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         recorder.enqueue { [weak self] in
             guard generation == self?.generation else { return }
             try? await scanner.recordConfigWrite(at: date)
+            self?.figuresAreStale = true
         }
         await reading()
     }
@@ -535,15 +602,19 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     /// From `AppModel` after every refresh. Remembers each resolved
     /// organization (kept while an account is paused or not refreshed yet).
     func accountsDidChange(_ accounts: [TokenBurnAccount]) {
+        let changes = accounts != self.accounts
+        if changes { figuresAreStale = true }
         self.accounts = accounts
         for account in accounts { lastKnown[account.id] = account }
         guard let scanner else { return }
         let at = now()
         let organizations = accounts.compactMap { account in account.organizationID.map { (account.id, $0) } }
-        recorder.enqueue {
+        recorder.enqueue { [weak self] in
             for (account, organization) in organizations {
-                try? await scanner.setOrganization(organization, for: account, at: at)
+                guard (try? await scanner.setOrganization(organization, for: account, at: at)) != nil else { continue }
+                if self?.boundOrganizations.updateValue(organization, forKey: account) != organization { self?.figuresAreStale = true }
             }
+            if changes { self?.figuresAreStale = true }
         }
     }
 
@@ -580,6 +651,9 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
         }
         accounts.removeAll { $0.id == id }
         lastKnown[id] = nil
+        // Its spans are gone: the same sign-in read again begins a new one.
+        lastSignIn = nil
+        boundOrganizations[id] = nil
         await publish()
     }
 
@@ -655,12 +729,15 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
     }
 
     private func publishBody() async {
+        await beforeComputingForTesting?()
         guard let scanner else { return }
         let generation = self.generation
         let date = now()
         let calendar = Calendar.current
         let accounts = self.accounts
         let choice = period
+        figuresAreStale = false
+        figuresBasis = basis(at: date, calendar)
         do {
             let summary = try await scanner.summary()
             let earliest = TokenBurnFigures.earliest(accounts: accounts, choice: choice, now: date, calendar: calendar)
@@ -676,11 +753,18 @@ final class TokenBurnModel: ObservableObject, ClaudeCodeWriteObserver {
             self.total = figures.total
             self.trackingSince = figures.trackingSince
         } catch {
+            figuresAreStale = true
             Self.log.error("could not compute values")
         }
     }
 
     // MARK: Test seams
+
+    /// Awaited as each computation begins, before it takes its inputs.
+    var beforeComputingForTesting: (@MainActor () async -> Void)?
+
+    /// Runs in the queue of what is recorded: what follows waits for it.
+    func recordForTesting(_ work: @escaping @MainActor () async -> Void) { recorder.enqueue { await work() } }
 
     /// After everything already queued is recorded.
     func signInSpansForTesting() async -> [SignInSpan] {

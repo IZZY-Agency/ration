@@ -86,7 +86,11 @@ private final class AccountSessionManager {
         boundToOrganizationID organizationID: String?
     ) async throws -> ClaudeMessageSender.Prepared {
         try await recycleWebViewOnTimeout(profileID: account.webProfileID) { webView in
-            try await messageSender.prepare(
+            // A message is sent from the website, as a person would send it.
+            if ProviderStandInPage.isShown(in: webView) {
+                try await ClaudeWebViewPreparation.prepare(webView)
+            }
+            return try await messageSender.prepare(
                 boundToOrganizationID: organizationID,
                 in: webView
             )
@@ -121,6 +125,10 @@ private final class AccountSessionManager {
     ) throws -> SignInSession {
         let adapter = try adapterRegistry.adapter(for: provider)
         let webView = webView(for: webProfileID)
+        // The window loads the sign-in page only into an empty view.
+        if ProviderStandInPage.isShown(in: webView) {
+            webView.load(URLRequest(url: adapter.signInURL))
+        }
         return SignInSession(
             provider: provider,
             accountID: accountID,
@@ -191,22 +199,47 @@ private final class AccountSessionManager {
                 throw CursorHistoryReadVetoed()
             }
         }
-        return try await recycleWebViewOnTimeout(
-            profileID: profileID,
-            yieldsToNewerEvaluations: true,
-            reapsOnCancellation: true
-        ) { webView in
-            try await adapter.fetchCursorSpendHistory(request, mayDispatch: mayDispatch, in: webView)
+        var beganOnStandIn = false
+        do {
+            return try await recycleWebViewOnTimeout(
+                profileID: profileID,
+                yieldsToNewerEvaluations: true,
+                reapsOnCancellation: true
+            ) { webView in
+                beganOnStandIn = ProviderStandInPage.isShown(in: webView)
+                do {
+                    return try await adapter.fetchCursorSpendHistory(request, mayDispatch: mayDispatch, in: webView)
+                } catch where beganOnStandIn && !ProviderStandInPage.isShown(in: webView) && !Task.isCancelled {
+                    // The website took the page's place (a sign-in window, or
+                    // the daily visit): the day's attempt is handed back.
+                    throw CursorHistoryReadVetoed()
+                }
+            }
+        } catch let error as WebUsageClientError where error == .timedOut && beganOnStandIn {
+            // The next poll visits the website, and the day's read follows it.
+            throw CursorHistoryReadVetoed()
         }
     }
 
-    func fetchUsage(for account: AccountRecord) async throws -> UsageSnapshot {
+    /// `completesSignIn`: the read that ends a sign-in, on the window's page.
+    /// Any other yields the view to a window that opens over it.
+    func fetchUsage(for account: AccountRecord, completesSignIn: Bool = false) async throws -> UsageSnapshot {
         let adapter = try adapterRegistry.adapter(for: account.provider)
-        return try await recycleWebViewOnTimeout(profileID: account.webProfileID) { webView in
-            try await adapter.fetchUsage(
-                accountID: account.id,
-                in: webView
-            )
+        let profileID = account.webProfileID
+        if completesSignIn {
+            return try await ProviderPages.$completesSignIn.withValue(true) {
+                try await recycleWebViewOnTimeout(profileID: profileID) { webView in
+                    try await adapter.fetchUsage(accountID: account.id, in: webView)
+                }
+            }
+        }
+        return try await ProviderPages.$isTaken.withValue({ [weak self] in self?.isProfileProtected(profileID) ?? false }) {
+            try await recycleWebViewOnTimeout(profileID: profileID) { webView in
+                try await adapter.fetchUsage(
+                    accountID: account.id,
+                    in: webView
+                )
+            }
         }
     }
 
@@ -4189,7 +4222,7 @@ final class AppModel: ObservableObject {
             autoStartFiveHour: session.isNewAccount
                 && WarmUpDefaults.autoStartForNewAccount(provider: session.provider)
         )
-        let snapshot = try await sessionManager.fetchUsage(for: baseAccount)
+        let snapshot = try await sessionManager.fetchUsage(for: baseAccount, completesSignIn: true)
         // A new account starts with whatever plan its first fetch read.
         // Sign-in is the one place that WAITS for Claude's separate plan read
         // (so the add-account plan step can be prefilled); polling never does.
@@ -4974,7 +5007,8 @@ private final class ProviderContractCaptureErrorRelay {
     }
 }
 
-/// The history read was refused at dispatch (a sign-in session holds the view).
+/// The history read was refused at dispatch (a sign-in session holds the
+/// view), or its page, the stand-in, was replaced or refused before it ended.
 struct CursorHistoryReadVetoed: Error {}
 
 // MARK: - AlertDeliveryBridge (API spend)

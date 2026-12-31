@@ -38,17 +38,21 @@ struct ClaudeProviderAdapter: ProviderAdapter {
     let client: WebUsageClient
     let now: @MainActor () -> Date
     private let prepareWebView: PrepareWebView
+    let pages: ProviderPages
     private let organizationResolver: ClaudeOrganizationResolver
 
     init(
         client: WebUsageClient = WebUsageClient(),
         now: @escaping @MainActor () -> Date = { .now },
-        prepareWebView: @escaping PrepareWebView = ClaudeWebViewPreparation.prepare,
-        organizationResolver: ClaudeOrganizationResolver? = nil
+        prepareWebView: PrepareWebView? = nil,
+        organizationResolver: ClaudeOrganizationResolver? = nil,
+        pages: ProviderPages? = nil
     ) {
         self.client = client
         self.now = now
-        self.prepareWebView = prepareWebView
+        self.prepareWebView = prepareWebView ?? ClaudeWebViewPreparation.prepare
+        self.pages = pages ?? prepareWebView.map(ProviderPages.websiteOnly)
+            ?? ProviderPages(website: ClaudeWebViewPreparation.prepare, standIn: ClaudeUsagePage.standIn, isReady: ClaudeUsagePage.isReady)
         self.organizationResolver = organizationResolver
             ?? ClaudeOrganizationResolver(client: client)
     }
@@ -67,7 +71,14 @@ struct ClaudeProviderAdapter: ProviderAdapter {
         accountID: UUID,
         in webView: WKWebView
     ) async throws -> UsageSnapshot {
-        try await prepareWebView(webView)
+        // Read and understood on one page: an answer that makes no sense may
+        // be the page's fault as well.
+        try await pages.read(for: accountID, in: webView) {
+            try await readUsage(accountID: accountID, in: webView)
+        }
+    }
+
+    private func readUsage(accountID: UUID, in webView: WKWebView) async throws -> UsageSnapshot {
         let (body, organizationID) = try await usageBody(cacheKey: accountID, in: webView)
         let payload: ClaudeUsagePayload = try await decode(body)
         let fiveHour = try usageWindow(from: payload.fiveHour, kind: .fiveHour)
@@ -111,9 +122,11 @@ struct ClaudeProviderAdapter: ProviderAdapter {
         in webView: WKWebView
     ) async throws -> PlanDetection? {
         guard let organizationID = snapshot.organizationID else { return nil }
+        let began = pages.page(in: webView)
         return try await organizationResolver.refreshPlanDetection(
             organizationID: organizationID,
-            in: webView
+            in: webView,
+            isPageFault: { pages.isPageFault($0, began: began, in: webView) }
         )
     }
 
@@ -206,7 +219,7 @@ struct ClaudeProviderAdapter: ProviderAdapter {
             throw CancellationError()
         } catch let error as ProviderError {
             throw error
-        } catch let error as WebUsageClientError where error == .timedOut {
+        } catch let error as WebUsageClientError where error == .timedOut || error == .challenged {
             // Pass the timeout through untouched — AccountSessionManager
             // recycles the web view on it; the refresh coordinator's generic
             // catch maps it to .transport afterwards.
@@ -456,6 +469,8 @@ struct ClaudeLimitPayload: Decodable, Sendable {
 }
 
 enum ClaudeUsagePage {
+    static let standIn = ProviderStandInPage.url(at: "https://claude.ai/")
+
     private static let exactHost = "claude.ai"
 
     /// Origin-based since the 2026-08 frontend migration: `/settings/usage`
@@ -506,7 +521,7 @@ enum ClaudeUsagePage {
 }
 
 @MainActor
-private enum ClaudeWebViewPreparation {
+enum ClaudeWebViewPreparation {
     private static let usageURL = URL(string: "https://claude.ai/settings/usage")!
 
     static func prepare(_ webView: WKWebView) async throws {
@@ -514,22 +529,24 @@ private enum ClaudeWebViewPreparation {
         // by an earlier poll), so it is not judged by its URL here: the usage
         // fetch decides, and a gone session answers 401 → Sign In. Only a
         // wait below that settles on the sign-in page is fresh evidence.
-        if ClaudeUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
+        // The stand-in is no website, whatever its address says.
+        let isStandIn = ProviderStandInPage.isShown(in: webView)
+        if !isStandIn, ClaudeUsagePage.isReady(url: webView.url, isLoading: webView.isLoading) {
             return
         }
 
-        if !ClaudeUsagePage.isClaudeOrigin(webView.url) {
+        if isStandIn || !ClaudeUsagePage.isClaudeOrigin(webView.url) {
             webView.load(URLRequest(url: usageURL))
         }
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(30))
+        var arrival = WebsiteArrival()
         while clock.now < deadline {
             try Task.checkCancellation()
-            let state = ClaudeUsagePage.settledState(
-                url: webView.url,
-                isLoading: webView.isLoading
-            )
+            let state = try arrival.hasLeftStandIn(webView)
+                ? ClaudeUsagePage.settledState(url: webView.url, isLoading: webView.isLoading)
+                : nil
             switch state {
             case .ready:
                 return

@@ -32,7 +32,9 @@ final class AppModelCursorHistoryTests: XCTestCase {
     func makeFixture(
         directory: URL? = nil,
         now: Date = date("2026-09-10T12:00:00Z"),
-        saveFails: FailingSave? = nil
+        saveFails: FailingSave? = nil,
+        profileManager: any WebProfileManaging = AlertsWebProfileManagerSpy(),
+        realAdapter: (any ProviderAdapter)? = nil
     ) throws -> Fixture {
         let directory = try directory ?? makeTempDirectory()
         let clock = Clock(now)
@@ -56,8 +58,8 @@ final class AppModelCursorHistoryTests: XCTestCase {
             appSettings: AppSettings(fileURL: directory.appending(path: "app-settings.json")),
             alertStateStore: AlertStateStore(fileURL: directory.appending(path: "alert-state.json")),
             cursorSpendHistoryStore: store,
-            profileManager: AlertsWebProfileManagerSpy(),
-            adapterRegistry: ProviderAdapterRegistry(adapters: [adapter]),
+            profileManager: profileManager,
+            adapterRegistry: ProviderAdapterRegistry(adapters: [realAdapter ?? adapter]),
             notificationScheduler: NotificationSchedulingSpy(),
             now: { clock.now },
             systemPowerObserver: NoopSystemPowerObserver()
@@ -206,6 +208,145 @@ final class AppModelCursorHistoryTests: XCTestCase {
     }
 
     // MARK: - Sign-in sessions
+
+    /// One view per account, as WebKit hands them out; loads are recorded,
+    /// never made.
+    private final class RecordingProfiles: WebProfileManaging {
+        final class View: WKWebView {
+            var requested: [URL?] = []
+            override func load(_ request: URLRequest) -> WKNavigation? {
+                requested.append(request.url)
+                return loadSimulatedRequest(request, responseHTML: "")
+            }
+        }
+        var views: [UUID: View] = [:]
+        func makeWebView(profileID: UUID) -> WKWebView {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let view = View(frame: .zero, configuration: configuration)
+            views[profileID] = view
+            return view
+        }
+        func removeProfile(profileID: UUID) async throws {}
+    }
+
+    /// The window loads the sign-in page only into an empty view, and the
+    /// stand-in has an address: without this the user would face a blank page.
+    func testASignInWindowOpenedOverTheStandInShowsTheSignInPage() async throws {
+        let profiles = RecordingProfiles()
+        let fixture = try makeFixture(profileManager: profiles)
+        defer { fixture.removeFiles() }
+        let id = try await signIn(fixture)
+        let profile = try XCTUnwrap(fixture.model.accounts.first { $0.id == id }).webProfileID
+        let view = try XCTUnwrap(profiles.views[profile])
+        try await ProviderStandInPage.load(CursorUsagePage.standIn, in: view)
+        XCTAssertEqual(view.requested, [])
+        _ = try fixture.model.beginReauthentication(accountID: id)
+        XCTAssertEqual(view.requested, [fixture.adapter.signInURL])
+    }
+
+    /// Adding an account and signing in again end with a usage read while the
+    /// window still holds the view. Through the real reader and page policy:
+    /// that read is the window's own and must not yield to it.
+    func testASignInEndsWithAReadThroughTheRealReader() async throws {
+        let profiles = RecordingProfiles()
+        var answers = 0
+        let client = WebUsageClient { _, _, _ in
+            answers += 1
+            return ["status": 200, "body": #"{"membershipType":"pro","periodStartMs":1788220800000,"periodEndMs":1790812800000,"spentCents":5}"#]
+        }
+        var day = Date(timeIntervalSince1970: 1_000)
+        var isWebsite = false
+        var visits = 0
+        let pages = ProviderPages(website: { _ in if !isWebsite { visits += 1; isWebsite = true } }, standIn: { _ in isWebsite = false },
+                                  shows: { _ in isWebsite ? .website : .nothing }, now: { day })
+        let adapter = CursorProviderAdapter(client: client, prepareWebView: { _ in isWebsite = true }, pages: pages)
+        let fixture = try makeFixture(profileManager: profiles, realAdapter: adapter)
+        defer { fixture.removeFiles() }
+        try await fixture.model.load(startBackgroundRefresh: false)
+        let added = try fixture.model.beginSignIn(provider: .cursor)
+        try await fixture.model.completeSignIn(sessionID: added, label: "Team")
+        let id = try XCTUnwrap(fixture.model.accounts.first).id
+        XCTAssertEqual(answers, 2, "the check, then the usage")
+
+        for hours in [1.0, 48] {    // on a trusted stand-in, and with a visit due
+            day += hours * 3_600
+            let again = try fixture.model.beginReauthentication(accountID: id)
+            try await fixture.model.completeSignIn(sessionID: again, label: "Team")
+        }
+        XCTAssertEqual(answers, 6)
+        XCTAssertEqual(visits, 0, "always on the window's page")
+        await fixture.model.flushCursorHistoryRefreshes()
+    }
+
+    func testAReadThatHangsOnTheStandInHandsTheDayBack() async throws {
+        let profiles = RecordingProfiles()
+        let fixture = try makeFixture(profileManager: profiles)
+        defer { fixture.removeFiles() }
+        fixture.adapter.historyResult = .failure(WebUsageClientError.timedOut)
+        let id = try await signIn(fixture)
+        let stamp = fixture.store.history(for: id).lastAttemptAt
+        XCTAssertNotNil(stamp, "on the website the day is spent")
+        let profile = try XCTUnwrap(fixture.model.accounts.first { $0.id == id }).webProfileID
+        fixture.adapter.onFetch = { try await ProviderStandInPage.load(CursorUsagePage.standIn, in: $0) }
+        fixture.clock.now = Self.date("2026-09-12T12:00:00Z")
+        await fixture.model.refreshAll()
+        await fixture.model.flushCursorHistoryRefreshes()
+        XCTAssertNotNil(profiles.views[profile])
+        XCTAssertEqual(fixture.adapter.historyRequests.count, 2)
+        XCTAssertEqual(fixture.store.history(for: id).lastAttemptAt, stamp)
+    }
+
+    /// A usage read is running on the stand-in when the window opens. It fails,
+    /// and must not fetch the website over what the user is typing.
+    func testAPollNeverLoadsAPageOverTheSignInWindow() async throws {
+        let profiles = RecordingProfiles()
+        let fixture = try makeFixture(profileManager: profiles)
+        defer { fixture.removeFiles() }
+        let id = try await signIn(fixture)
+        let profile = try XCTUnwrap(fixture.model.accounts.first { $0.id == id }).webProfileID
+        let view = try XCTUnwrap(profiles.views[profile])
+        let dashboard = URL(string: "https://cursor.com/dashboard?website")!
+        let pages = ProviderPages(website: { view in
+            view.load(URLRequest(url: dashboard))
+            while view.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        }, standIn: CursorUsagePage.standIn, isReady: { _, _ in false })
+        _ = try await pages.read(for: id, in: view) { 1 }
+        XCTAssertEqual(view.requested, [dashboard], "the first visit")
+        fixture.adapter.onFetch = { view in
+            _ = try await pages.read(for: id, in: view) {
+                XCTAssertTrue(ProviderStandInPage.isShown(in: view))
+                _ = try fixture.model.beginReauthentication(accountID: id)
+                throw ProviderError.transport
+            }
+        }
+        await fixture.model.refreshAll()
+        XCTAssertEqual(view.requested, [dashboard, fixture.adapter.signInURL])
+        XCTAssertEqual(fixture.model.presentations.first { $0.id == id }?.state, .current, "an interrupted read says nothing")
+    }
+
+    /// The read is already in the page when the window takes it over: it ends
+    /// with an error of no meaning, and the day's attempt is not spent on it.
+    func testAReadThatLosesItsPageToASignInWindowHandsTheDayBack() async throws {
+        let profiles = RecordingProfiles()
+        let fixture = try makeFixture(profileManager: profiles)
+        defer { fixture.removeFiles() }
+        fixture.adapter.historyResult = .failure(ProviderError.transport)
+        let id = try await signIn(fixture)
+        let stamp = fixture.store.history(for: id).lastAttemptAt
+        let profile = try XCTUnwrap(fixture.model.accounts.first { $0.id == id }).webProfileID
+        try await ProviderStandInPage.load(CursorUsagePage.standIn, in: XCTUnwrap(profiles.views[profile]))
+
+        fixture.clock.now = Self.date("2026-09-12T12:00:00Z")
+        fixture.adapter.holdsInPage = true
+        await fixture.model.refreshAll()
+        await waitForHistoryRequests(fixture, count: 2)
+        _ = try fixture.model.beginReauthentication(accountID: id)
+        fixture.adapter.releaseHistory()
+        await fixture.model.flushCursorHistoryRefreshes()
+        XCTAssertEqual(fixture.adapter.vetoedCount, 0, "it had been dispatched")
+        XCTAssertEqual(fixture.store.history(for: id).lastAttemptAt, stamp)
+    }
 
     /// An open reauth session shares the account's view: no history read
     /// starts under it (the poll itself is suppressed too), and nothing
@@ -419,6 +560,9 @@ final class CursorHistoryAdapterSpy: ProviderAdapter {
     var spentCents = 1234
     var historyResult: Result<CursorHistoryFetch?, Error> = .success(nil)
     var holdsHistory = false
+    var onFetch: (@MainActor (WKWebView) async throws -> Void)?
+    /// Holds after the dispatch, as a script running in the page.
+    var holdsInPage = false
     private(set) var historyRequests: [CursorHistoryRequest] = []
     private(set) var fetchCount = 0
     private(set) var vetoedCount = 0
@@ -432,6 +576,7 @@ final class CursorHistoryAdapterSpy: ProviderAdapter {
 
     func fetchUsage(accountID: UUID, in webView: WKWebView) async throws -> UsageSnapshot {
         fetchCount += 1
+        try await onFetch?(webView)
         let spend = CursorSpend(
             spentCents: spentCents, periodStart: periodStart,
             resetsAt: periodStart.addingTimeInterval(86_400), planLabel: "Pro"
@@ -464,11 +609,17 @@ final class CursorHistoryAdapterSpy: ProviderAdapter {
             vetoedCount += 1
             throw error
         }
+        if holdsInPage {
+            await withCheckedContinuation { continuation in
+                held.append(continuation)
+            }
+        }
         return try historyResult.get()
     }
 
     func releaseHistory() {
         holdsHistory = false
+        holdsInPage = false
         let waiting = held
         held = []
         for continuation in waiting {

@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Ration
 
@@ -86,9 +87,12 @@ final class FakeSwitchLog: @unchecked Sendable {
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var _now: Date
+    private var _next: Date?
     init(_ now: Date) { _now = now }
+    /// Time passes between one look at the clock and the next.
+    func moveAfterNextRead(to date: Date) { lock.withLock { _next = date } }
     var now: Date {
-        get { lock.withLock { _now } }
+        get { lock.withLock { defer { _now = _next ?? _now; _next = nil }; return _now } }
         set { lock.withLock { _now = newValue } }
     }
 }
@@ -408,6 +412,219 @@ final class TokenBurnModelTests: XCTestCase {
         clock.now = now.addingTimeInterval(300)
         await model.tick()
         XCTAssertEqual(model.summary?.replies, 2, "counted after 5 minutes")
+        await model.stop()
+    }
+
+    /// How often the figures are computed, a month of minutes each time.
+    private func computations(of model: TokenBurnModel, during work: () async throws -> Void) async rethrows -> Int {
+        var count = 0
+        let watching = model.$total.dropFirst().sink { _ in count += 1 }
+        try await work()
+        watching.cancel()
+        return count
+    }
+
+    func testAMinuteInWhichNothingChangedComputesNothing() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        model.accountsDidChange([personalWork])
+        await model.scanNow()
+        clock.now = now.addingTimeInterval(60)    // proves the minute just counted
+        await model.tick()
+        let idle = await computations(of: model) {
+            for minute in 2...4 {
+                clock.now = now.addingTimeInterval(Double(minute) * 60)
+                model.accountsDidChange([personalWork])
+                await model.tick()
+            }
+        }
+        XCTAssertEqual(idle, 0)
+        await model.stop()
+    }
+
+    func testATickComputesWhatChanged() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        model.accountsDidChange([personalWork])
+        await model.scanNow()
+        clock.now = now.addingTimeInterval(60)
+        await model.tick()
+        let other = SignInIdentity(accountUUID: "acc-O", organizationUUID: "org-O", billingType: nil)
+        // Each once: another sign-in, another plan, another link, a switch.
+        let changes: [@MainActor () async -> Void] = [
+            { self.signIn.value = (other, self.now.addingTimeInterval(-60)) },
+            { model.accountsDidChange([]) },
+            { self.links = ["changed": self.accountW] },
+            { await model.claudeCodeDidWrite(at: self.clock.now) },
+        ]
+        for (index, change) in changes.enumerated() {
+            clock.now += 10
+            await change()
+            let first = await computations(of: model) { await model.tick() }
+            let second = await computations(of: model) { await model.tick() }
+            XCTAssertEqual([first, second], [1, 0], "change \(index)")
+        }
+        await model.stop()
+    }
+
+    /// Whose a minute was is proven only once it is over: a reply in the
+    /// minute of the pass moves to its account with the reading after it.
+    func testAReplyMovesToItsAccountOnTheReadingThatProvesItsMinute() async throws {
+        signIn.value = (work, now.addingTimeInterval(-3_600))
+        let minute = Calendar.current.dateInterval(of: .minute, for: now)!.start
+        let model = makeModel()
+        clock.now = minute.addingTimeInterval(-120)
+        _ = await model.enable(folder: projects)
+        model.accountsDidChange([personalWork])
+        await model.scanNow()
+        clock.now = minute.addingTimeInterval(30)
+        try reply("fresh", minutesAgo: 1.0 / 6)
+        await model.scanNow()
+        let before = model.values[accountW]?.current.value.replies ?? 0
+        clock.now = minute.addingTimeInterval(90)
+        await model.tick()
+        XCTAssertEqual(model.values[accountW]?.current.value.replies, before + 1)
+        await model.stop()
+    }
+
+    /// Replies dated ahead of a corrected clock: each is proven by the reading
+    /// after its own minute, and the ones before it are not held up.
+    func testAReplyAheadOfTheClockIsProvenOnceItsMinuteIsOver() async throws {
+        signIn.value = (work, now.addingTimeInterval(-3_600))
+        let minute = Calendar.current.dateInterval(of: .minute, for: now)!.start
+        let model = makeModel()
+        clock.now = minute.addingTimeInterval(30)
+        try reply("now", minutesAgo: 0)
+        try reply("ahead", minutesAgo: -3)
+        _ = await model.enable(folder: projects)
+        model.accountsDidChange([personalWork])
+        await model.scanNow()
+        var computed: [Int] = []
+        for passed in 1...4 {
+            clock.now = minute.addingTimeInterval(30 + Double(passed) * 60)
+            computed.append(await computations(of: model) { await model.tick() })
+        }
+        XCTAssertEqual(computed, [1, 0, 0, 1])
+        let shown = model.values
+        await model.recompute()
+        XCTAssertEqual(shown, model.values)
+        await model.stop()
+    }
+
+    /// The day turns while a computation looks at the clock: what it made is
+    /// yesterday's, and the next tick makes today's.
+    func testAComputationAcrossMidnightIsNotTakenForTodays() async throws {
+        let model = makeModel()
+        let midnight = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
+        clock.now = midnight.addingTimeInterval(-90)
+        _ = await model.enable(folder: projects)
+        await model.scanNow()
+        clock.now = midnight.addingTimeInterval(-1)
+        await model.tick()
+        model.beforeComputingForTesting = { [clock] in clock!.moveAfterNextRead(to: midnight.addingTimeInterval(1)) }
+        await model.recompute()
+        model.beforeComputingForTesting = nil
+        clock.now = midnight.addingTimeInterval(20)
+        let next = await computations(of: model) { await model.tick() }
+        XCTAssertEqual(next, 1)
+        await model.stop()
+    }
+
+    func testANewDayAndALogThatIsGoneAreShown() async throws {
+        let model = makeModel()
+        let midnight = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
+        clock.now = midnight.addingTimeInterval(-90)
+        _ = await model.enable(folder: projects)
+        await model.scanNow()
+        clock.now = midnight.addingTimeInterval(-30)
+        await model.tick()
+        clock.now = midnight.addingTimeInterval(20)
+        let turned = await computations(of: model) { await model.tick() }
+        XCTAssertEqual(turned, 1, "a new day")
+        try FileManager.default.removeItem(at: projects.appending(path: "-Users-me-app/s1.jsonl"))
+        let gone = await computations(of: model) { await model.scanNow() }
+        XCTAssertEqual(gone, 1)
+        await model.stop()
+    }
+
+    @MainActor private final class Gate {
+        private var waiting: CheckedContinuation<Void, Never>?
+        private var isOpen = false
+        private(set) var isReached = false
+        func pass() async {
+            isReached = true
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiting = $0 }
+        }
+        func reached() async { while !isReached { await Task.yield() } }
+        func open() {
+            isOpen = true
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    /// An organization is asked for while a computation waits to begin, and
+    /// written only after it ended: that computation had the new accounts and
+    /// the old bindings, and is not the last word.
+    func testABindingWrittenAfterAComputationBeganIsShownByTheNextTick() async throws {
+        signIn.value = (work, now.addingTimeInterval(-3_600))
+        try reply("a", minutesAgo: 30, input: 1_000_000)
+        links = [:]
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        await model.scanNow()
+        clock.now = now.addingTimeInterval(60)
+        await model.tick()
+        let computing = Gate(), recording = Gate()
+        model.beforeComputingForTesting = { await computing.pass() }
+        async let computed: Void = model.recompute()
+        await computing.reached()
+        model.recordForTesting { await recording.pass() }
+        model.accountsDidChange([personalWork])
+        computing.open()
+        await computed
+        XCTAssertEqual(model.values[accountW]?.current.value.replies ?? 0, 0, "computed without the binding")
+        recording.open()
+        await model.tick()
+        XCTAssertEqual(model.values[accountW]?.current.value.replies, 1)
+        await model.stop()
+    }
+
+    /// Removing an account deletes the spans of a sign-in that is still there:
+    /// the next reading begins a new one, though nothing about it changed.
+    func testTheSameSignInAfterARemovalIsComputedAgain() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        model.accountsDidChange([personalWork])
+        await model.scanNow()
+        clock.now = now.addingTimeInterval(60)
+        await model.tick()
+        await model.accountRemoved(accountW, links: links)
+        let after = await computations(of: model) { await model.tick() }
+        XCTAssertEqual(after, 1)
+        let shown = model.trackingSince
+        await model.recompute()
+        XCTAssertEqual(shown, model.trackingSince)
+        await model.stop()
+    }
+
+    func testAPassThatReadNothingNewComputesOncePerHour() async throws {
+        let model = makeModel()
+        _ = await model.enable(folder: projects)
+        await model.scanNow()
+        await model.scanNow()    // the last counted minute may be proven only now
+        let hour = Calendar.current.dateInterval(of: .hour, for: now)!.end
+        clock.now = hour.addingTimeInterval(60)
+        let turned = await computations(of: model) { await model.scanNow() }
+        XCTAssertEqual(turned, 1, "a new hour: the period moved on")
+        clock.now += 300
+        let idle = await computations(of: model) { await model.scanNow() }
+        XCTAssertEqual(idle, 0)
+        try reply("late", minutesAgo: 1)
+        let counted = await computations(of: model) { await model.scanNow() }
+        XCTAssertEqual(counted, 1)
+        XCTAssertEqual(model.summary?.replies, 2)
         await model.stop()
     }
 

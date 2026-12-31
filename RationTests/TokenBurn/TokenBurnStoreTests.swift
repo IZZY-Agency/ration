@@ -24,8 +24,8 @@ final class TokenBurnStoreTests: XCTestCase {
     /// Repeats in a file and copies across files count once.
     func testEachReplyCountsOnceAcrossRepeatsAndFiles() throws {
         let store = try TokenBurnStore(url: url)
-        XCTAssertEqual(try store.commit(pass(fileA, [reply("1"), reply("1"), reply("2")])), .init(counted: 2, duplicates: 1))
-        XCTAssertEqual(try store.commit(pass(fileB, [reply("2"), reply("3")])), .init(counted: 1, duplicates: 1))
+        XCTAssertEqual(try store.commit(pass(fileA, [reply("1"), reply("1"), reply("2")])), .init(counted: 2, duplicates: 1, minutes: [reply("1").minute]))
+        XCTAssertEqual(try store.commit(pass(fileB, [reply("2"), reply("3")])), .init(counted: 1, duplicates: 1, minutes: [reply("1").minute]))
         let summary = try store.summary()
         XCTAssertEqual(summary.replies, 3)
         XCTAssertEqual(summary.tokens.input, 300)
@@ -36,7 +36,7 @@ final class TokenBurnStoreTests: XCTestCase {
     func testRebuildRereadsWithoutForgettingOrDoubleCounting() throws {
         let store = try TokenBurnStore(url: url)
         try store.commit(pass(fileA, [reply("1"), reply("2")]))
-        XCTAssertEqual(try store.commit(pass(fileA, [reply("1"), reply("3")], rebuild: true)), .init(counted: 1, duplicates: 1))
+        XCTAssertEqual(try store.commit(pass(fileA, [reply("1"), reply("3")], rebuild: true)), .init(counted: 1, duplicates: 1, minutes: [reply("1").minute]))
         XCTAssertEqual(try store.summary().replies, 3)
         XCTAssertEqual(try store.summary().tokens.input, 300)
     }
@@ -54,7 +54,7 @@ final class TokenBurnStoreTests: XCTestCase {
         saboteur.close()
         XCTAssertEqual(try store.summary().replies, 0)
         XCTAssertEqual(try store.fileStates()[fileA]?.checkpoint, 0)
-        XCTAssertEqual(try store.commit(pass(fileA, [reply("1")], checkpoint: 90)), .init(counted: 1, duplicates: 0))
+        XCTAssertEqual(try store.commit(pass(fileA, [reply("1")], checkpoint: 90)), .init(counted: 1, duplicates: 0, minutes: [reply("1").minute]))
     }
 
     func testGoneFilesKeepTheirCounts() throws {

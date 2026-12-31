@@ -19,6 +19,9 @@ struct ChatGPTFetchResult: Equatable, Sendable {
     /// `/api/auth/session` read. nil = signed out, a session without both
     /// ids, or a value of the wrong shape.
     let identity: ChatGPTIdentity?
+    /// A bot check stood in front of the reset credits on the stand-in. The
+    /// usage beside them is good.
+    var resetCreditsWereChallenged = false
 }
 
 enum WebUsageClientError: Error, Equatable {
@@ -31,6 +34,10 @@ enum WebUsageClientError: Error, Equatable {
     /// not settle a pending callback — tears down the frame and is what
     /// eventually, best-effort, completes and releases the abandoned call.
     case timedOut
+    /// A bot check stands in front of the request, and the page is our own
+    /// stand-in: the website may pass where it cannot (`ProviderPages`). On
+    /// the website itself the status is reported as it came.
+    case challenged
 }
 
 @MainActor
@@ -163,19 +170,21 @@ final class WebUsageClient {
             )
         }
 
-        return try Self.envelope(from: result)
+        return try Self.envelope(from: result, on: webView)
     }
 
     func fetchChatGPT(in webView: WKWebView) async throws -> ChatGPTFetchResult {
         let result = try await bounded { [evaluator] in
             try await evaluator(Self.chatGPTFetchScript, [:], webView)
         }
-        let usage = try Self.envelope(from: result)
+        let usage = try Self.envelope(from: result, on: webView)
         // Lenient on purpose: a bad side-channel value is "not read", never a
         // failed usage fetch.
         let resetCredits = (result as? [String: Any]).flatMap { try? Self.envelope(from: $0["resetCredits"]) }
         let identity = ChatGPTIdentity(scriptValue: (result as? [String: Any])?["identity"])
-        return ChatGPTFetchResult(usage: usage, resetCredits: resetCredits, identity: identity)
+        return ChatGPTFetchResult(
+            usage: usage, resetCredits: resetCredits, identity: identity,
+            resetCreditsWereChallenged: Self.isChallenged((result as? [String: Any])?["resetCredits"], on: webView))
     }
 
     #if DEBUG
@@ -207,7 +216,7 @@ final class WebUsageClient {
             )
         }
 
-        return try Self.envelope(from: result)
+        return try Self.envelope(from: result, on: webView)
     }
 
     /// TypeSafe's per-day usage (`GET /api/usage?granularity=day` on the
@@ -294,7 +303,7 @@ final class WebUsageClient {
             try mayDispatch?()
             return try await evaluator(Self.cursorHistoryScript, arguments, webView)
         }
-        return try Self.envelope(from: result)
+        return try Self.envelope(from: result, on: webView)
     }
 
     /// Same-origin JSON POST used for the auto-start keep-alive send. The
@@ -484,7 +493,12 @@ final class WebUsageClient {
     /// returning `null` on overflow (or an oversized declared `Content-Length`)
     /// so the caller surfaces a transient status 0 instead of allocating the
     /// whole payload.
+    ///
+    /// `__challenged`: Cloudflare names its own answers in a header.
     private static let boundedReadJS = """
+    function __challenged(response) {
+        return response.headers.get("cf-mitigated") === "challenge";
+    }
     async function __readBounded(response) {
         const MAX = \(maxResponseBytes);
         const declared = parseInt(response.headers.get("Content-Length") || "", 10);
@@ -515,6 +529,20 @@ final class WebUsageClient {
         return text.length > MAX ? null : text;
     }
     """
+
+    /// A usage read's answer: a bot check met on the stand-in is thrown.
+    private static func envelope(from result: Any?, on webView: WKWebView) throws -> WebResponseEnvelope {
+        try throwIfChallenged(result, on: webView)
+        return try envelope(from: result)
+    }
+
+    private static func throwIfChallenged(_ result: Any?, on webView: WKWebView) throws {
+        if isChallenged(result, on: webView) { throw WebUsageClientError.challenged }
+    }
+
+    private static func isChallenged(_ result: Any?, on webView: WKWebView) -> Bool {
+        (result as? [String: Any])?["challenged"] as? Bool == true && ProviderStandInPage.isShown(in: webView)
+    }
 
     private static func envelope(from result: Any?) throws -> WebResponseEnvelope {
         guard
@@ -620,12 +648,13 @@ final class WebUsageClient {
     });
     const body = await __readBounded(response);
     if (body === null) {
-        return { status: 0, retryAfter: response.headers.get("Retry-After"), body: "" };
+        return { status: 0, retryAfter: response.headers.get("Retry-After"), body: "", challenged: __challenged(response) };
     }
     return {
         status: response.status,
         retryAfter: response.headers.get("Retry-After"),
-        body
+        body,
+        challenged: __challenged(response)
     };
     """
 
@@ -644,7 +673,8 @@ final class WebUsageClient {
         return {
             status: sessionResponse.status,
             retryAfter: null,
-            body: ""
+            body: "",
+            challenged: __challenged(sessionResponse)
         };
     }
 
@@ -709,7 +739,7 @@ final class WebUsageClient {
     });
     const body = await __readBounded(response);
     if (body === null) {
-        return { status: 0, retryAfter: response.headers.get("Retry-After"), body: "", resetCredits: null, identity };
+        return { status: 0, retryAfter: response.headers.get("Retry-After"), body: "", resetCredits: null, identity, challenged: __challenged(response) };
     }
 
     // Usage-limit resets. Same auth, same page, same bridge evaluation — a
@@ -741,7 +771,7 @@ final class WebUsageClient {
                 });
                 const creditsBody = await __readBounded(creditsResponse);
                 if (creditsBody !== null) {
-                    resetCredits = { status: creditsResponse.status, body: creditsBody };
+                    resetCredits = { status: creditsResponse.status, body: creditsBody, challenged: __challenged(creditsResponse) };
                 }
             } catch {
                 resetCredits = null;
@@ -755,7 +785,8 @@ final class WebUsageClient {
         retryAfter: response.headers.get("Retry-After"),
         body,
         resetCredits,
-        identity
+        identity,
+        challenged: __challenged(response)
     };
     """
 
@@ -778,7 +809,8 @@ final class WebUsageClient {
         return {
             status: response.status,
             retryAfter: response.headers.get("Retry-After"),
-            body: ""
+            body: "",
+            challenged: __challenged(response)
         };
     }
 
@@ -967,7 +999,8 @@ final class WebUsageClient {
         return {
             status: response.status,
             retryAfter: response.headers.get("Retry-After"),
-            body: ""
+            body: "",
+            challenged: __challenged(response)
         };
     }
 

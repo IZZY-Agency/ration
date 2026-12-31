@@ -19,6 +19,7 @@ extension ClaudeProviderAdapter {
         in webView: WKWebView
     ) async throws -> UsageCredits? {
         guard let organizationID = snapshot.organizationID else { return nil }
+        let began = pages.page(in: webView)
         let envelope: WebResponseEnvelope
         do {
             envelope = try await client.fetch(
@@ -29,8 +30,11 @@ extension ClaudeProviderAdapter {
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as WebUsageClientError where error == .timedOut {
+            _ = pages.isPageFault(error, began: began, in: webView)
             throw error
         } catch {
+            // Read again after the next poll, which a bot check sends to the website.
+            _ = pages.isPageFault(error, began: began, in: webView)
             return nil
         }
         guard (200..<300).contains(envelope.status) else { return nil }

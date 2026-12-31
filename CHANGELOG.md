@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.15.1
+
+- Ration uses much less energy. When macOS runs low on memory it drops the
+  pages Ration reads usage from, and Ration loaded each provider's whole
+  website again at the next check. It now loads an empty page at the
+  provider's address instead, and the website itself only after a launch, once
+  a day, or when the provider refuses the empty page.
+- Claude plan value is worked out when something changed, not every minute.
+
 ## 1.15.0
 
 - New: a Statistics window, opened from the popover next to History. It shows

@@ -53,6 +53,8 @@ final class TokenBurnStore {
     struct CommitResult: Equatable, Sendable {
         var counted = 0
         var duplicates = 0
+        /// The minutes of what was counted.
+        var minutes: Set<Int64> = []
     }
 
     struct UsageTotal: Equatable, Sendable {
@@ -211,6 +213,7 @@ final class TokenBurnStore {
             try insertKey.run([.int(reply.key.hash64), .int(fileID)])
             guard db.changes == 1 else { result.duplicates += 1; continue }
             result.counted += 1
+            result.minutes.insert(reply.minute)
             let bucket = Bucket(minute: reply.minute, priceClass: reply.priceClass)
             buckets[bucket, default: (TokenCounts(), 0, 0)].tokens += reply.tokens
             buckets[bucket]!.searches += reply.webSearches
